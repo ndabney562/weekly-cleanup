@@ -1,0 +1,254 @@
+<title>Sunday Mac Check-up</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Layout: a workshop service card. One narrow column, steps as stamped tickets, the script folded at the bottom. */
+:root {
+  --paper: #eef1f4;
+  --card: #ffffff;
+  --ink: #17212b;
+  --muted: #56636f;
+  --rule: #d3dae1;
+  --accent: #1f5fd1;
+  --accent-ink: #ffffff;
+  --code-bg: #e3e8ee;
+  --red: #c4362b; --red-bg: #fbe5e2;
+  --yellow: #8a6200; --yellow-bg: #fbf0cc;
+  --green: #2c7a3f; --green-bg: #dff1e3;
+  --info: #4d5b68; --info-bg: #e3e8ee;
+  --display: "Bricolage Grotesque", "Avenir Next", system-ui, sans-serif;
+  --body: "Atkinson Hyperlegible", -apple-system, "Helvetica Neue", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --paper: #10151b; --card: #18202a; --ink: #e6ebf0; --muted: #9aa7b3; --rule: #2b3642;
+  --accent: #6d9bff; --accent-ink: #0b1220; --code-bg: #0c1117;
+  --red: #ff8a7d; --red-bg: #3a1a17; --yellow: #f2c84b; --yellow-bg: #362b0c;
+  --green: #74d18a; --green-bg: #15301c; --info: #b4c0cb; --info-bg: #222c37;
+  color-scheme: dark; } }
+:root[data-theme="dark"] {
+  --paper: #10151b; --card: #18202a; --ink: #e6ebf0; --muted: #9aa7b3; --rule: #2b3642;
+  --accent: #6d9bff; --accent-ink: #0b1220; --code-bg: #0c1117;
+  --red: #ff8a7d; --red-bg: #3a1a17; --yellow: #f2c84b; --yellow-bg: #362b0c;
+  --green: #74d18a; --green-bg: #15301c; --info: #b4c0cb; --info-bg: #222c37;
+  color-scheme: dark; }
+
+body { background: var(--paper); color: var(--ink); font: 17px/1.6 var(--body); }
+.wrap { max-width: 760px; margin: 0 auto; padding-block: 40px 64px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: grid; gap: 40px; }
+h1, h2, h3 { font-family: var(--display); text-wrap: balance; margin: 0; line-height: 1.15; }
+h1 { font-size: clamp(2.2rem, 7vw, 3.4rem); font-weight: 800; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; }
+h3 { font-size: 1.1rem; font-weight: 700; }
+p { margin: 0; max-width: 65ch; }
+.muted { color: var(--muted); }
+section { display: grid; gap: 16px; min-width: 0; }
+.eyebrow { font: 600 0.75rem/1 var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--accent); }
+
+header { display: grid; gap: 16px; }
+.lede { font-size: 1.15rem; }
+.facts { display: flex; flex-wrap: wrap; gap: 8px; padding: 0; margin: 0; list-style: none; }
+.facts li { border: 1px solid var(--rule); background: var(--card); border-radius: 999px; padding: 4px 12px; font-size: 0.9rem; }
+
+.folder { background: var(--card); border: 1px solid var(--rule); border-radius: 10px; padding: 16px; display: grid; gap: 8px; }
+.folder label { font-weight: 700; }
+.folder input { font: 1rem var(--mono); padding: 10px 12px; border: 1px solid var(--rule); border-radius: 8px; background: var(--paper); color: var(--ink); width: 100%; box-sizing: border-box; }
+.folder input:focus-visible, button:focus-visible, summary:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+.steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; counter-reset: step; }
+.step { counter-increment: step; display: grid; grid-template-columns: 2.4rem minmax(0, 1fr); gap: 12px;
+  background: var(--card); border: 1px solid var(--rule); border-radius: 10px; padding: 16px; }
+.step::before { content: counter(step); font: 800 1.3rem/2.4rem var(--display); text-align: center;
+  width: 2.4rem; height: 2.4rem; border-radius: 50%; background: var(--accent); color: var(--accent-ink); }
+.step > div { display: grid; gap: 10px; min-width: 0; }
+.time { font: 600 0.8rem var(--mono); color: var(--muted); }
+
+.cmd { display: flex; align-items: stretch; gap: 8px; min-width: 0; }
+.cmd pre { flex: 1; min-width: 0; margin: 0; background: var(--code-bg); border-radius: 8px; padding: 10px 12px;
+  font: 0.85rem/1.5 var(--mono); overflow-x: auto; white-space: pre-wrap; word-break: break-word; }
+.prompt pre { font-family: var(--body); font-size: 0.95rem; font-style: italic; }
+button { font: 700 0.85rem var(--body); border: 0; border-radius: 8px; background: var(--accent); color: var(--accent-ink);
+  padding: 8px 14px; cursor: pointer; white-space: nowrap; align-self: start; }
+button:hover { filter: brightness(1.08); }
+button.done { background: var(--green); color: var(--card); }
+
+.status { display: grid; gap: 8px; }
+.row { display: grid; grid-template-columns: 6rem minmax(0, 1fr); gap: 12px; align-items: baseline;
+  padding: 10px 0; border-bottom: 1px solid var(--rule); }
+.row:last-child { border-bottom: 0; }
+.pill { font: 700 0.75rem/1 var(--mono); letter-spacing: 0.08em; padding: 6px 8px; border-radius: 6px; text-align: center; }
+.pill.red { color: var(--red); background: var(--red-bg); }
+.pill.yellow { color: var(--yellow); background: var(--yellow-bg); }
+.pill.green { color: var(--green); background: var(--green-bg); }
+.pill.info { color: var(--info); background: var(--info-bg); }
+
+.sample { background: var(--card); border: 1px solid var(--rule); border-left: 4px solid var(--red); border-radius: 8px; padding: 14px 16px; font: 0.88rem/1.55 var(--mono); overflow-x: auto; }
+.sample b { color: var(--red); }
+
+.checks { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 12px; }
+.check { background: var(--card); border: 1px solid var(--rule); border-radius: 10px; padding: 14px 16px; display: grid; gap: 4px; align-content: start; }
+.check p { font-size: 0.95rem; color: var(--muted); }
+
+.never { margin: 0; padding-left: 1.2em; display: grid; gap: 6px; }
+
+details { background: var(--card); border: 1px solid var(--rule); border-radius: 10px; }
+summary { cursor: pointer; padding: 14px 16px; font-weight: 700; }
+.src { display: grid; gap: 10px; padding: 0 16px 16px; min-width: 0; }
+.src pre { margin: 0; max-height: 480px; overflow: auto; background: var(--code-bg); border-radius: 8px; padding: 12px; font: 0.78rem/1.5 var(--mono); }
+
+footer { font-size: 0.9rem; color: var(--muted); border-top: 1px solid var(--rule); padding-top: 16px; }
+@media (max-width: 480px) { .cmd { flex-direction: column; } button { align-self: stretch; } .row { grid-template-columns: 5rem minmax(0, 1fr); } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+
+<div class="wrap">
+  <header>
+    <span class="eyebrow">Weekly maintenance · macOS</span>
+    <h1>Sunday Mac Check-up</h1>
+    <p class="lede">A 10-minute weekly check for a Mac you use with Claude. It answers three questions: is my work backed up to GitHub, did I commit a password or key by mistake, and what is filling my disk?</p>
+    <ul class="facts">
+      <li>10 min a week</li>
+      <li>Changes nothing unless you say yes</li>
+      <li>Needs: Claude desktop app + GitHub</li>
+    </ul>
+  </header>
+
+  <div class="folder">
+    <label for="folder">Your AI work folder</label>
+    <input id="folder" type="text" value="~/AI" spellcheck="false" autocomplete="off">
+    <span class="muted">Type its path. In Finder, right-click the folder, hold Option, and choose Copy as Pathname. The commands below update to match.</span>
+  </div>
+
+  <section>
+    <span class="eyebrow">Once</span>
+    <h2>Set it up</h2>
+    <ol class="steps">
+      <li class="step"><div>
+        <h3>Copy the script</h3>
+        <p>This puts the whole script on your clipboard. You can read it at the bottom of this page first.</p>
+        <div><button type="button" data-copy="script-src">Copy script</button></div>
+        <span class="time">10 seconds</span>
+      </div></li>
+      <li class="step"><div>
+        <h3>Save it into your AI folder</h3>
+        <p>Open Terminal (press ⌘ Space, type Terminal, press Return). Paste this and press Return. It saves what you just copied.</p>
+        <div class="cmd"><pre id="cmd-save"></pre><button type="button" data-copy="cmd-save">Copy</button></div>
+        <span class="time">1 minute · you should see "Saved"</span>
+      </div></li>
+      <li class="step"><div>
+        <h3>Run it once with Claude</h3>
+        <p>In the Claude desktop app, open the <b>Code</b> tab, pick your AI folder, and paste this. If macOS asks for access to Downloads, click Allow.</p>
+        <div class="cmd prompt"><pre id="prompt-run">Run `bash _maintenance/weekly-cleanup.sh .` and give me the verdict and the one next action. Don't delete, move or push anything without asking me first.</pre><button type="button" data-copy="prompt-run">Copy</button></div>
+        <span class="time">3 minutes · the first run sets your free-space baseline</span>
+      </div></li>
+    </ol>
+  </section>
+
+  <section>
+    <span class="eyebrow">Every Sunday</span>
+    <h2>Run it weekly</h2>
+    <p>Paste the step 3 prompt into the Code tab again. To make it automatic, paste this once instead. Your Mac needs to be awake with Claude open at that time.</p>
+    <div class="cmd prompt"><pre id="prompt-schedule">Make a scheduled task for every Sunday at 10am that runs `bash _maintenance/weekly-cleanup.sh .` in this folder and tells me the verdict and the one next action. It must not delete, move or push anything.</pre><button type="button" data-copy="prompt-schedule">Copy</button></div>
+    <p>On your iPhone, add a weekly Reminder: "Sunday: read the Mac check-up." The report is only useful if you read it.</p>
+    <h3>When you want space back</h3>
+    <p>Run this in Terminal. It asks about each item before moving it to the Trash. Then empty the Trash in Finder, because files in the Trash still take up space.</p>
+    <div class="cmd"><pre id="cmd-clean"></pre><button type="button" data-copy="cmd-clean">Copy</button></div>
+  </section>
+
+  <section>
+    <span class="eyebrow">The report</span>
+    <h2>Read the first line</h2>
+    <p>Reports are saved in <code>_maintenance/reports/</code>. The first line gives the verdict and the one thing to do next, usually a sentence to paste into Claude from inside that project.</p>
+    <div class="sample"><b>1 RED, 2 YELLOW.</b> Next: Ask Claude in this project: "Push my commits to GitHub" (2 min)</div>
+    <div class="status">
+      <div class="row"><span class="pill red">RED</span><span>Work you could lose, or a secret saved in git. Fix it today.</span></div>
+      <div class="row"><span class="pill yellow">YELLOW</span><span>Worth fixing this week: commits not pushed, a folder with no backup, a public repo to double-check.</span></div>
+      <div class="row"><span class="pill green">GREEN</span><span>Fine. Nothing to do.</span></div>
+      <div class="row"><span class="pill info">INFO</span><span>Just so you know.</span></div>
+    </div>
+    <h3>A project with no GitHub backup</h3>
+    <p>On github.com click <b>New repository</b>, set it to <b>Private</b>, and leave "Add a README" unticked. Then ask Claude in that project: <i>"Connect this to &lt;the repo URL&gt; and push it."</i></p>
+    <h3>If it says git isn't installed</h3>
+    <p>Run <code>xcode-select --install</code> in Terminal, click Install, and wait about 10 minutes.</p>
+  </section>
+
+  <section>
+    <span class="eyebrow">What it looks at</span>
+    <h2>Five checks</h2>
+    <div class="checks">
+      <div class="check"><h3>Free space</h3><p>How much is left, and how much you gained or lost since last week.</p></div>
+      <div class="check"><h3>Backups</h3><p>Each project: is it on GitHub, are there commits you haven't pushed or changes you haven't committed?</p></div>
+      <div class="check"><h3>Leaked secrets</h3><p>A committed .env file or private key is RED. A public repo that changed this week gets a reminder to check it.</p></div>
+      <div class="check"><h3>What can go</h3><p>Old installers in Downloads, developer caches, packages for projects idle 30+ days, files over 500 MB.</p></div>
+      <div class="check"><h3>Leftovers</h3><p>Branches already merged and deleted on GitHub, and old Claude worktrees.</p></div>
+    </div>
+  </section>
+
+  <section>
+    <span class="eyebrow">Safety</span>
+    <h2>What it never does</h2>
+    <ul class="never">
+      <li>Delete anything. With <code>--clean</code> it moves items to the Trash, one at a time, only after you type y.</li>
+      <li>Empty the Trash. You do that yourself, after a look.</li>
+      <li>Push, commit or change anything in git, except tidying records of worktree folders that are already gone (and only if you say yes).</li>
+      <li>Touch Claude's own files, your photos, or your documents.</li>
+    </ul>
+    <p class="muted">In the Trash list, "yes" means it rebuilds itself or is an old installer. "ask" means look before you say yes.</p>
+  </section>
+
+  <details>
+    <summary>Read the script (weekly-cleanup.sh)</summary>
+    <div class="src">
+      <div><button type="button" data-copy="script-src">Copy script</button></div>
+      <pre id="script-src">__SCRIPT__</pre>
+    </div>
+  </details>
+
+  <footer>A bash script for macOS. It uses only tools that come with the Mac, plus git once it is installed.</footer>
+</div>
+
+<script>
+(function () {
+  var input = document.getElementById('folder');
+  try { var saved = localStorage.getItem('checkup-folder'); if (saved) input.value = saved; } catch (e) {}
+
+  function shellPath(p) {
+    p = p.trim().replace(/\/+$/, '') || '~/AI';
+    if (p === '~') return '"$HOME"';
+    if (p.indexOf('~/') === 0) p = '$HOME/' + p.slice(2);
+    return '"' + p.replace(/(["`\\])/g, '\\$1') + '"';
+  }
+  function join(base, rest) { return base.slice(0, -1) + '/' + rest + '"'; }
+  function render() {
+    var dir = shellPath(input.value);
+    var mdir = join(dir, '_maintenance');
+    var script = join(dir, '_maintenance/weekly-cleanup.sh');
+    document.getElementById('cmd-save').textContent = 'mkdir -p ' + mdir + ' && pbpaste > ' + script + ' && echo Saved';
+    document.getElementById('cmd-clean').textContent = 'bash ' + script + ' ' + dir + ' --clean';
+  }
+  input.addEventListener('input', function () {
+    try { localStorage.setItem('checkup-folder', input.value); } catch (e) {}
+    render();
+  });
+  render();
+
+  document.querySelectorAll('[data-copy]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var el = document.getElementById(btn.getAttribute('data-copy'));
+      var label = btn.textContent;
+      function ok() { btn.textContent = 'Copied'; btn.classList.add('done'); setTimeout(function () { btn.textContent = label; btn.classList.remove('done'); }, 1600); }
+      function fallback() {
+        var r = document.createRange(); r.selectNodeContents(el);
+        var s = window.getSelection(); s.removeAllRanges(); s.addRange(r);
+        btn.textContent = 'Selected: press ⌘C';
+        setTimeout(function () { btn.textContent = label; }, 2500);
+      }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(el.textContent).then(ok, fallback);
+      } else { fallback(); }
+    });
+  });
+})();
+</script>
