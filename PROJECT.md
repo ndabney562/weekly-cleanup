@@ -19,3 +19,12 @@ A shareable weekly Mac check-up for people who use Claude: backups to GitHub, le
 ## Rules
 - After changing the script or template: `python3 page/build.py`, run the tests, then republish the page to the same artifact URL. The tests fail if the page is out of date.
 - The script never deletes, never empties the Trash, never pushes, never touches Claude's own data.
+
+## Milestones
+From HANDOFF.md (2026-11-01).
+- [x] Script (report-only; `--clean` asks per item, moves to the Trash)
+- [x] README for the person receiving it
+- [x] Shareable page published
+- [x] Tests (`tests/test.sh`)
+- [ ] Tested for real: moving items to the real Trash through Finder
+- [ ] Page checked at phone width
