@@ -6,15 +6,13 @@
   <img alt="Weekly Cleanup" src="https://raw.githubusercontent.com/ndabney562/ndabney562/main/assets/families/ai-systems-dark.svg" width="100%">
 </picture>
 
-<h1>Weekly Cleanup</h1>
-
+<h2>Weekly Cleanup</h2>
 <p><b>Shareable weekly Mac check-up utility for Claude users auditing backups, leaked secrets, and disk space</b></p>
-
-<p><code>Bash · Python · macOS Security & Disk</code></p>
-
-<p><a href="#connected-projects">Connected Projects</a> · <a href="https://github.com/ndabney562">← Noah Dabney</a></p>
+<p><code>Bash · Python · macOS Security & Disk</code> · <a href="#connected-projects">Connected Projects</a> · <a href="https://github.com/ndabney562">← Noah Dabney</a></p>
 
 </div>
+
+<br/>
 
 <br/>
 
@@ -91,11 +89,16 @@ Never offered for removal: Claude's own data (`~/.claude`, `~/Library/Applicatio
 
 ## Connected Projects
 
-| Project | Relationship | Links |
-|---|---|---|
-| **AI Scheduled** | macOS launchd automation & disk-autoclean | [Repository](https://github.com/ndabney562/ai-scheduled) |
-| **System Checks** | Cross-repo health scorecard & diagnostics | [Repository](https://github.com/ndabney562/system-checks) |
-| **Claude Setup** | Versioned Claude Code configuration | [Repository](https://github.com/ndabney562/claude-setup) |
+<table width="100%">
+  <tr>
+    <td width="50%" valign="top"><b>AI Scheduled</b><br/><sub>macOS launchd automation & disk-autoclean</sub><br/><a href="https://github.com/ndabney562/ai-scheduled">Repository</a></td>
+    <td width="50%" valign="top"><b>System Checks</b><br/><sub>Cross-repo health scorecard & diagnostics</sub><br/><a href="https://github.com/ndabney562/system-checks">Repository</a></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><b>Claude Setup</b><br/><sub>Versioned Claude Code configuration</sub><br/><a href="https://github.com/ndabney562/claude-setup">Repository</a></td>
+    <td width="50%"></td>
+  </tr>
+</table>
 
 <br/>
 
