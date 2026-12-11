@@ -14,8 +14,6 @@
 
 <br/>
 
-<br/>
-
 ## Overview
 
 `weekly-cleanup.sh` answers three questions:
@@ -89,16 +87,9 @@ Never offered for removal: Claude's own data (`~/.claude`, `~/Library/Applicatio
 
 ## Connected Projects
 
-<table width="100%">
-  <tr>
-    <td width="50%" valign="top"><b>AI Scheduled</b><br/><sub>macOS launchd automation & disk-autoclean</sub><br/><a href="https://github.com/ndabney562/ai-scheduled">Repository</a></td>
-    <td width="50%" valign="top"><b>System Checks</b><br/><sub>Cross-repo health scorecard & diagnostics</sub><br/><a href="https://github.com/ndabney562/system-checks">Repository</a></td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top"><b>Claude Setup</b><br/><sub>Versioned Claude Code configuration</sub><br/><a href="https://github.com/ndabney562/claude-setup">Repository</a></td>
-    <td width="50%"></td>
-  </tr>
-</table>
+- **AI Scheduled** — macOS launchd automation & disk-autoclean · [Repository](https://github.com/ndabney562/ai-scheduled)
+- **System Checks** — Cross-repo health scorecard & diagnostics · [Repository](https://github.com/ndabney562/system-checks)
+- **Claude Setup** — Versioned Claude Code configuration · [Repository](https://github.com/ndabney562/claude-setup)
 
 <br/>
 
