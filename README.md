@@ -1,13 +1,13 @@
 <div align="center">
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ndabney562/ndabney562/main/assets/families/ai-systems-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/ndabney562/ndabney562/main/assets/families/ai-systems-light.svg">
-  <img alt="Weekly Cleanup" src="https://raw.githubusercontent.com/ndabney562/ndabney562/main/assets/families/ai-systems-dark.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ndabney562/ndabney562/main/assets/banners/weekly-cleanup-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/ndabney562/ndabney562/main/assets/banners/weekly-cleanup-light.svg">
+  <img alt="Weekly Cleanup" src="https://raw.githubusercontent.com/ndabney562/ndabney562/main/assets/banners/weekly-cleanup-dark.svg" width="100%">
 </picture>
 
-<h2>Weekly Cleanup</h2>
-<p><b>Shareable weekly Mac check-up utility for Claude users auditing backups, leaked secrets, and disk space</b></p>
+<br/>
+
 <p><code>Bash · Python · macOS Security & Disk</code> · <a href="#connected-projects">Connected Projects</a> · <a href="https://github.com/ndabney562">← Noah Dabney</a></p>
 
 </div>
@@ -87,9 +87,9 @@ Never offered for removal: Claude's own data (`~/.claude`, `~/Library/Applicatio
 
 ## Connected Projects
 
-- **AI Scheduled** — macOS launchd automation & disk-autoclean · [Repository](https://github.com/ndabney562/ai-scheduled)
-- **System Checks** — Cross-repo health scorecard & diagnostics · [Repository](https://github.com/ndabney562/system-checks)
-- **Claude Setup** — Versioned Claude Code configuration · [Repository](https://github.com/ndabney562/claude-setup)
+- **Auto AI Gen** — Multi-model autonomous AI engineering control plane · [Repository](https://github.com/ndabney562/auto-ai-gen)
+- **Local Trainer** — Zero-cost Apple MLX fine-tuning pipelines · [Repository](https://github.com/ndabney562/local-trainer)
+- **Colorfigures** — Scientific figure styling & palette validator · [Repository](https://github.com/ndabney562/colorfigures)
 
 <br/>
 
