@@ -1,11 +1,22 @@
-# Weekly Mac Clean-up for AI Work
+<div align="center">
 
-A 10-minute Sunday check-up for a Mac you use with Claude: backups to GitHub, leaked secrets, and disk space (`ndabney562/weekly-cleanup`).
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ndabney562/ndabney562/main/assets/families/ai-systems-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/ndabney562/ndabney562/main/assets/families/ai-systems-light.svg">
+  <img alt="Weekly Cleanup" src="https://raw.githubusercontent.com/ndabney562/ndabney562/main/assets/families/ai-systems-dark.svg" width="100%">
+</picture>
 
-![Shell](https://img.shields.io/badge/shell-bash_3.2-0284C7?style=flat-square&labelColor=0F172A)
-![Build](https://img.shields.io/badge/page-Python_3_stdlib-0284C7?style=flat-square&labelColor=0F172A)
-![Safety](https://img.shields.io/badge/safety-report_only_default-0284C7?style=flat-square&labelColor=0F172A)
-![Tests](https://img.shields.io/badge/tests-tests%2Ftest.sh-0284C7?style=flat-square&labelColor=0F172A)
+<h1>Weekly Cleanup</h1>
+
+<p><b>Shareable weekly Mac check-up utility for Claude users auditing backups, leaked secrets, and disk space</b></p>
+
+<p><code>Bash · Python · macOS Security & Disk</code></p>
+
+<p><a href="#connected-projects">Connected Projects</a> · <a href="https://github.com/ndabney562">← Noah Dabney</a></p>
+
+</div>
+
+<br/>
 
 ## Overview
 
@@ -75,3 +86,27 @@ Never offered for removal: Claude's own data (`~/.claude`, `~/Library/Applicatio
 
 - Tests: `bash tests/test.sh` (uses a fake home folder; touches nothing real).
 - The shareable page (`sunday-mac-checkup.html`, published at `https://claude.ai/artifact/7mKDKcSpaJJk7JvRu4TMW6`) is built from `page/template.html` with the script embedded: run `python3 page/build.py` after any change, then run `bash tests/test.sh` (tests fail if the page is out of date).
+
+<br/>
+
+## Connected Projects
+
+| Project | Relationship | Links |
+|---|---|---|
+| **AI Scheduled** | macOS launchd automation & disk-autoclean | [Repository](https://github.com/ndabney562/ai-scheduled) |
+| **System Checks** | Cross-repo health scorecard & diagnostics | [Repository](https://github.com/ndabney562/system-checks) |
+| **Claude Setup** | Versioned Claude Code configuration | [Repository](https://github.com/ndabney562/claude-setup) |
+
+<br/>
+
+<div align="center">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ndabney562/ndabney562/main/assets/dividers/rule-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/ndabney562/ndabney562/main/assets/dividers/rule-light.svg">
+  <img alt="" src="https://raw.githubusercontent.com/ndabney562/ndabney562/main/assets/dividers/rule-dark.svg" width="100%">
+</picture>
+
+<sub>Part of <a href="https://github.com/ndabney562">Noah Dabney (@ndabney562)</a> · Editorial Engineering Studio</sub>
+
+</div>
