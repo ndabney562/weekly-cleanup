@@ -100,7 +100,6 @@ Never offered for removal: Claude's own data (`~/.claude`, `~/Library/Applicatio
 
 - **Auto AI Gen** — Multi-model autonomous AI engineering control plane · [Repository](https://github.com/ndabney562/auto-ai-gen)
 - **Local Trainer** — Zero-cost Apple MLX fine-tuning pipelines · [Repository](https://github.com/ndabney562/local-trainer)
-- **Colorfigures** — Scientific figure styling & palette validator · [Repository](https://github.com/ndabney562/colorfigures)
 
 <br/>
 
