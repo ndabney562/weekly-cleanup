@@ -12,6 +12,9 @@
 
 </div>
 
+> [!TIP]
+> **TL;DR:** A safe, read-only weekly Mac health check for Claude users that audits Time Machine backups, scans for leaked secrets, and flags wasted disk space.
+
 <br/>
 
 ## Overview
@@ -84,6 +87,14 @@ Never offered for removal: Claude's own data (`~/.claude`, `~/Library/Applicatio
 - The shareable page (`sunday-mac-checkup.html`, published at `https://claude.ai/artifact/7mKDKcSpaJJk7JvRu4TMW6`) is built from `page/template.html` with the script embedded: run `python3 page/build.py` after any change, then run `bash tests/test.sh` (tests fail if the page is out of date).
 
 <br/>
+
+## How It Works
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ndabney562/ndabney562/main/assets/diagrams/weekly-cleanup-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/ndabney562/ndabney562/main/assets/diagrams/weekly-cleanup-light.svg">
+  <img alt="weekly-cleanup workflow diagram" src="https://raw.githubusercontent.com/ndabney562/ndabney562/main/assets/diagrams/weekly-cleanup-dark.svg" width="100%">
+</picture>
 
 ## Connected Projects
 
