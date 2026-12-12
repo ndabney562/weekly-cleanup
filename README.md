@@ -8,12 +8,30 @@
 
 <br/>
 
-<p><code>Bash · Python · macOS Security & Disk</code> · <a href="#connected-projects">Connected Projects</a> · <a href="https://github.com/ndabney562">← Noah Dabney</a></p>
+<p><a href="#what-this-is">What This Is</a> · <a href="#how-it-works">How It Works</a> · <a href="#for-developers">For Developers</a> · <a href="https://github.com/ndabney562">← Noah Dabney</a></p>
 
 </div>
 
-> [!TIP]
-> **TL;DR:** A safe, read-only weekly Mac health check for Claude users that audits Time Machine backups, scans for leaked secrets, and flags wasted disk space.
+## What This Is
+
+**Weekly Cleanup** is a simple, 1-minute weekly Mac health check you can run without worrying about breaking anything.
+
+- **Checks your backups:** Confirms your important files and projects are safely backed up.
+- **Spots accidental leaks:** Scans for passwords or API keys left in the wrong place.
+- **Finds wasted space:** Highlights large caches and leftover files you can safely clear.
+
+## How It Works
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ndabney562/ndabney562/main/assets/diagrams/weekly-cleanup-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/ndabney562/ndabney562/main/assets/diagrams/weekly-cleanup-light.svg">
+  <img alt="How Weekly Cleanup works" src="https://raw.githubusercontent.com/ndabney562/ndabney562/main/assets/diagrams/weekly-cleanup-dark.svg" width="100%">
+</picture>
+
+
+<a id="for-developers"></a>
+<details>
+<summary><b>For Developers — Technical Architecture, Setup &amp; Tests</b></summary>
 
 <br/>
 
@@ -90,16 +108,12 @@ Never offered for removal: Claude's own data (`~/.claude`, `~/Library/Applicatio
 
 ## How It Works
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ndabney562/ndabney562/main/assets/diagrams/weekly-cleanup-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/ndabney562/ndabney562/main/assets/diagrams/weekly-cleanup-light.svg">
-  <img alt="weekly-cleanup workflow diagram" src="https://raw.githubusercontent.com/ndabney562/ndabney562/main/assets/diagrams/weekly-cleanup-dark.svg" width="100%">
-</picture>
+</details>
 
 ## Connected Projects
 
-- **Auto AI Gen** — Multi-model autonomous AI engineering control plane · [Repository](https://github.com/ndabney562/auto-ai-gen)
-- **Local Trainer** — Zero-cost Apple MLX fine-tuning pipelines · [Repository](https://github.com/ndabney562/local-trainer)
+- **Local Trainer** — Train smarter AI models on your Mac for $0 · [About](https://github.com/ndabney562/local-trainer)
+- **Auto AI Gen** — AI coding assistant that writes and checks code safely · [About](https://github.com/ndabney562/auto-ai-gen)
 
 <br/>
 
@@ -111,6 +125,6 @@ Never offered for removal: Claude's own data (`~/.claude`, `~/Library/Applicatio
   <img alt="" src="https://raw.githubusercontent.com/ndabney562/ndabney562/main/assets/dividers/rule-dark.svg" width="100%">
 </picture>
 
-<sub>Part of <a href="https://github.com/ndabney562">Noah Dabney (@ndabney562)</a> · Editorial Engineering Studio</sub>
+<sub><a href="https://github.com/ndabney562">Noah Dabney (@ndabney562)</a> · Brooklyn, NY</sub>
 
 </div>
