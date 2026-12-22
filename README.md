@@ -14,11 +14,11 @@
 
 ## In plain English
 
-A five-minute weekly check-up for a Mac: backups, passwords left in files and disk space.
+A 5 to 10 minute weekly check-up for a Mac: backups, passwords left in files and disk space.
 
 ## What This Is
 
-**Weekly Cleanup** is a simple, 1-minute weekly Mac health check you can run without worrying about breaking anything.
+**Weekly Cleanup** is a simple weekly Mac health check you can run without worrying about breaking anything.
 
 - **Checks your backups:** Confirms your important files and projects are safely backed up.
 - **Spots accidental leaks:** Scans for passwords or API keys left in the wrong place.
