@@ -12,6 +12,10 @@
 
 </div>
 
+## In plain English
+
+A five-minute weekly check-up for a Mac: backups, passwords left in files and disk space.
+
 ## What This Is
 
 **Weekly Cleanup** is a simple, 1-minute weekly Mac health check you can run without worrying about breaking anything.
