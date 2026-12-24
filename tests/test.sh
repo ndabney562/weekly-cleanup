@@ -26,15 +26,32 @@ done
 printf '%s\n' "$url" >> "${FAKE_CURL_LOG:-/dev/null}"
 printf '%s\n' "$*" >> "${FAKE_CURL_ARGS_LOG:-/dev/null}"
 case "$url" in
-  */repos/acme/pub-clean|*/repos/acme/pub-leak|*/repos/acme/pub-test-key|*/repos/acme/pub-alias-leak|*/repos/acme/pub-origin|*/repos/acme/pub-mirror|*/repos/acme/pub-clone-extra) printf '200' ;;
+  */repos/acme/pub-clean|*/repos/acme/pub-leak|*/repos/acme/pub-test-key|*/repos/acme/pub-alias-leak|*/repos/acme/pub-origin|*/repos/acme/pub-mirror|*/repos/acme/pub-clone-extra|*/repos/acme/pub-uncommitted|*/repos/acme/pub-stash|*/repos/acme/pub-pushed) printf '200' ;;
   */repos/acme/rate-limited) printf '403' ;;
   *) printf '404' ;;
 esac
 CURLEOF
 chmod +x "$BIN/curl"
+SSH_LOG="$T/ssh.log"
+cat > "$BIN/ssh" <<'SSHEOF'
+#!/bin/bash
+if [ "${1:-}" != "-G" ] || [ $# -ne 2 ]; then
+  echo "fake ssh only accepts -G <host>" >&2
+  exit 1
+fi
+printf '%s\n' "$2" >> "${FAKE_SSH_LOG:-/dev/null}"
+case "$2" in
+  github-work) printf 'hostname github.com\nuser git\n' ;;
+  github-alt443) printf 'hostname ssh.github.com\nport 443\n' ;;
+  not-gh-alias) printf 'hostname gitlab.example.com\n' ;;
+  *) printf 'hostname %s\n' "$2" ;;
+esac
+SSHEOF
+chmod +x "$BIN/ssh"
 export PATH="$BIN:$PATH"
 export FAKE_CURL_LOG="$CURL_LOG"
 export FAKE_CURL_ARGS_LOG="$CURL_ARGS_LOG"
+export FAKE_SSH_LOG="$SSH_LOG"
 
 H="$T/home"; AI="$H/My AI"
 mkdir -p "$H/Downloads" "$H/.Trash" "$H/Library/Caches/pip" "$AI/notes" "$AI/app" "$AI/merged"
@@ -394,6 +411,7 @@ H4="$T/home4"; AI4="$H4/AI4"
 mkdir -p "$H4/Downloads" "$H4/.Trash" "$AI4"
 : > "$CURL_LOG"
 : > "$CURL_ARGS_LOG"
+: > "$SSH_LOG"
 
 FK_R3_A="sk-""AaBbCc1111111111""DdEeFf22222222"
 FK_R3_B="sk-""GgHhIi3333333333""JjKkLl44444444"
@@ -690,6 +708,34 @@ git -C "$AI4/lookalike-ssh1" remote set-url origin "ssh://git@ssh.github.com.exa
 make_gh_repo "$AI4/lookalike-ssh2" "$T/bare-ls2.git" "acme/la2"
 git -C "$AI4/lookalike-ssh2" remote set-url origin "git@notssh.github.com:acme/la2.git"
 
+# N4 (Review note 4). SSH host aliases resolved via ssh -G (cached, validated)
+make_gh_repo "$AI4/ssh-alias-work" "$T/bare-saw1.git" "acme/ssh-alias-work"
+git -C "$AI4/ssh-alias-work" remote set-url origin "git@github-work:acme/ssh-alias-work.git"
+
+make_gh_repo "$AI4/ssh-alias-work2" "$T/bare-saw2.git" "acme/ssh-alias-work2"
+git -C "$AI4/ssh-alias-work2" remote set-url origin "git@github-work:acme/ssh-alias-work2.git"
+
+make_gh_repo "$AI4/ssh-alias-443" "$T/bare-sa443.git" "acme/ssh-alias-443"
+git -C "$AI4/ssh-alias-443" remote set-url origin "ssh://git@github-alt443/acme/ssh-alias-443.git"
+
+make_gh_repo "$AI4/ssh-alias-nongh" "$T/bare-sangh.git" "acme/ssh-alias-nongh"
+git -C "$AI4/ssh-alias-nongh" remote set-url origin "git@not-gh-alias:acme/ssh-alias-nongh.git"
+
+make_gh_repo "$AI4/ssh-bad-host" "$T/bare-sbh.git" "acme/ssh-bad-host"
+git -C "$AI4/ssh-bad-host" remote set-url origin "git@-evil:acme/ssh-bad-host.git"
+
+# N5 (Review note 5). Non-ASCII path (café/.env) staged and committed
+make_gh_repo "$AI4/cafe-committed" "$T/bare-cc.git" "acme/cafe-committed"
+mkdir -p "$AI4/cafe-committed/café"
+echo "SECRET=1" > "$AI4/cafe-committed/café/.env"
+git -C "$AI4/cafe-committed" add "café/.env" && commit "$AI4/cafe-committed" "add cafe env"
+git -C "$AI4/cafe-committed" update-ref refs/remotes/origin/main "$(git -C "$AI4/cafe-committed" rev-parse HEAD)"
+
+make_gh_repo "$AI4/cafe-staged" "$T/bare-cs.git" "acme/cafe-staged"
+mkdir -p "$AI4/cafe-staged/café"
+echo "SECRET=2" > "$AI4/cafe-staged/café/.env"
+git -C "$AI4/cafe-staged" add "café/.env"
+
 OUT4="$T/out4.txt"
 HOME="$H4" /bin/bash "$SCRIPT" "$AI4" </dev/null >"$OUT4" 2>&1
 REPORT4=$(ls "$AI4"/_maintenance/reports/CLEANUP-*.md 2>/dev/null | head -1)
@@ -790,6 +836,19 @@ grep -qE '^\| gh-ssh-scp \|.*\| GitHub, private or not found \|.*\| GREEN \|$' "
 grep -qE '^\| lookalike-ssh1 \|.*\| not GitHub \|.*\| YELLOW \|$' "$REPORT4" && ! grep -q "repos/acme/la1" "$CURL_LOG" && pass "F18: ssh.github.com.example.org rejected as not GitHub" || fail "F18: ssh.github.com.example.org rejected as not GitHub"
 grep -qE '^\| lookalike-ssh2 \|.*\| not GitHub \|.*\| YELLOW \|$' "$REPORT4" && ! grep -q "repos/acme/la2" "$CURL_LOG" && pass "F18: notssh.github.com rejected as not GitHub" || fail "F18: notssh.github.com rejected as not GitHub"
 
+# N4 (Review note 4) assertions
+grep -qE '^\| ssh-alias-work \|.*\| GitHub, private or not found \|.*\| GREEN \|$' "$REPORT4" && pass "N4: ssh host alias github-work resolved to github.com" || fail "N4: ssh host alias github-work resolved to github.com"
+grep -qE '^\| ssh-alias-work2 \|.*\| GitHub, private or not found \|.*\| GREEN \|$' "$REPORT4" && pass "N4: second repo using github-work also recognized as GitHub" || fail "N4: second repo using github-work also recognized as GitHub"
+GW_SSH_CALLS=$(grep -cxF "github-work" "$SSH_LOG" || true)
+[ "$GW_SSH_CALLS" = 1 ] && pass "N4: ssh -G called once per unique host" || fail "N4: ssh -G called once per unique host (got $GW_SSH_CALLS)"
+grep -qE '^\| ssh-alias-443 \|.*\| GitHub, private or not found \|.*\| GREEN \|$' "$REPORT4" && pass "N4: ssh:// alias resolving to ssh.github.com recognized as GitHub" || fail "N4: ssh:// alias resolving to ssh.github.com recognized as GitHub"
+grep -qE '^\| ssh-alias-nongh \|.*\| not GitHub \|.*\| YELLOW \|$' "$REPORT4" && pass "N4: ssh alias resolving to non-GitHub stays not GitHub" || fail "N4: ssh alias resolving to non-GitHub stays not GitHub"
+grep -qE '^\| ssh-bad-host \|.*\| not GitHub \|.*\| YELLOW \|$' "$REPORT4" && ! grep -qF -- "-evil" "$SSH_LOG" && pass "N4: host starting with dash never passed to ssh" || fail "N4: host starting with dash never passed to ssh"
+
+# N5 (Review note 5) assertions
+grep -qE '^\| cafe-committed \|.*\| RED \|$' "$REPORT4" && has "$REPORT4" "cafe-committed: secret file(s) saved in git: café/.env" "N5: committed café/.env reported as tracked secret file" || fail "N5: committed café/.env reported as tracked secret file"
+grep -qE '^\| cafe-staged \|.*\| RED \|$' "$REPORT4" && has "$REPORT4" "cafe-staged: secret file(s) saved in git: café/.env" "N5: staged café/.env reported as tracked secret file" || fail "N5: staged café/.env reported as tracked secret file"
+
 # --- Scenario 5 (Finding 5): AI folder whose own name contains " | ", plus pipe in project name ---
 H5="$T/home5"; AI5="$H5/AI | Stuff"
 mkdir -p "$H5/Downloads" "$H5/.Trash" "$AI5"
@@ -802,6 +861,63 @@ HOME="$H5" /bin/bash "$SCRIPT" "$AI5" </dev/null >"$OUT5" 2>&1
 REPORT5=$(ls "$AI5"/_maintenance/reports/CLEANUP-*.md 2>/dev/null | head -1)
 [ -n "$REPORT5" ] && grep -qE '^\| a-pipe \|.*\| GREEN \|$' "$REPORT5" && pass "F13: AI folder with ' | ' in name handles clone records cleanly" || fail "F13: AI folder with ' | ' in name handles clone records cleanly"
 grep -qF '| only \| pipe |' "$REPORT5" && grep -qE '^\| only \\\| pipe \|.*\| GREEN \|$' "$REPORT5" && pass "F13: pipe in project name is escaped in report table row" || fail "F13: pipe in project name is escaped in report table row"
+
+# --- Scenario 6 (Review notes 1, 2, 3): Symlinked AI folder, public-repo push state & Next priority, sibling linked worktree ---
+H6="$T/home6"; AI6_REAL="$T/ai6-real"; AI6="$H6/AI-Link"
+mkdir -p "$H6/Downloads" "$H6/.Trash" "$AI6_REAL"
+ln -s "$AI6_REAL" "$AI6"
+
+FK_N2_U="sk-""UnpushedPub1111111""AaBbCcDdEeFf11"
+FK_N2_S="ghp_""StashedPubKey123456""7890abcdef1234567"
+FK_N2_P="AIza""SyPushedPubKey""-HjGw7ISLn_3namBGewQe"
+
+# N1 + N3: main repo myapp with sibling linked worktree feature-x inside symlinked AI folder
+make_gh_repo "$AI6_REAL/myapp" "$T/bare-n3.git" "acme/n3-myapp"
+git -C "$AI6_REAL/myapp" worktree add -q -b feat-x "$AI6_REAL/feature-x"
+
+# N2a: public repo with a key ONLY in an uncommitted edit (named a-pub-uncommitted to sort before z-pub-pushed)
+make_gh_repo "$AI6_REAL/a-pub-uncommitted" "$T/bare-n2u.git" "acme/pub-uncommitted"
+printf 'TOKEN = ""\n' > "$AI6_REAL/a-pub-uncommitted/app.py"
+git -C "$AI6_REAL/a-pub-uncommitted" add app.py && commit "$AI6_REAL/a-pub-uncommitted" "init clean"
+git -C "$AI6_REAL/a-pub-uncommitted" update-ref refs/remotes/origin/main "$(git -C "$AI6_REAL/a-pub-uncommitted" rev-parse HEAD)"
+printf 'TOKEN = "%s"\n' "$FK_N2_U" > "$AI6_REAL/a-pub-uncommitted/app.py"
+
+# N2b: public repo with a key ONLY in a stash
+make_gh_repo "$AI6_REAL/pub-stash" "$T/bare-n2s.git" "acme/pub-stash"
+printf 'GH = ""\n' > "$AI6_REAL/pub-stash/secret.py"
+git -C "$AI6_REAL/pub-stash" add secret.py && commit "$AI6_REAL/pub-stash" "init clean"
+git -C "$AI6_REAL/pub-stash" update-ref refs/remotes/origin/main "$(git -C "$AI6_REAL/pub-stash" rev-parse HEAD)"
+printf 'GH = "%s"\n' "$FK_N2_S" > "$AI6_REAL/pub-stash/secret.py"
+git -C "$AI6_REAL/pub-stash" -c user.name=t -c user.email=t@t.invalid stash push -q -m "key-in-stash"
+
+# N2c: public repo with a pushed key
+make_gh_repo "$AI6_REAL/z-pub-pushed" "$T/bare-n2p.git" "acme/pub-pushed"
+printf 'G = "%s"\n' "$FK_N2_P" > "$AI6_REAL/z-pub-pushed/keys.py"
+git -C "$AI6_REAL/z-pub-pushed" add keys.py && commit "$AI6_REAL/z-pub-pushed" "push key"
+git -C "$AI6_REAL/z-pub-pushed" update-ref refs/remotes/origin/main "$(git -C "$AI6_REAL/z-pub-pushed" rev-parse HEAD)"
+
+OUT6="$T/out6.txt"
+HOME="$H6" /bin/bash "$SCRIPT" "$AI6" </dev/null >"$OUT6" 2>&1
+REPORT6=$(ls "$AI6"/_maintenance/reports/CLEANUP-*.md 2>/dev/null | head -1)
+[ -n "$REPORT6" ] && pass "scenario 6 report written" || { fail "scenario 6 report written"; cat "$OUT6"; exit 1; }
+
+# N1 assertions: symlinked AI folder discovers projects and keeps relative display paths
+grep -qE '^\| myapp \|.*\| GREEN \|$' "$REPORT6" && pass "N1: symlinked AI folder discovers git project with relative path" || fail "N1: symlinked AI folder discovers git project with relative path"
+
+# N3 assertions: sibling linked worktree merges into one row named myapp
+N3_ROWS=$(grep -cE '^\| (myapp|feature-x) \|' "$REPORT6" || true)
+[ "$N3_ROWS" = 1 ] && grep -qE '^\| myapp \|' "$REPORT6" && ! grep -qE '^\| feature-x \|' "$REPORT6" && pass "N3: main repo myapp with sibling linked worktree feature-x makes one row named myapp" || fail "N3: main repo myapp with sibling linked worktree feature-x makes one row named myapp (rows=$N3_ROWS)"
+
+# N2 assertions: public wording & priority 110 only when pushed; not pushed yet otherwise; Next picks pushed one
+grep -qE '^\| a-pub-uncommitted \|.*\| GitHub, PUBLIC \|.*\| RED \|$' "$REPORT6" && grep -qi "a-pub-uncommitted:.*not pushed yet" "$REPORT6" && ! grep -qi "a-pub-uncommitted:.*anyone can read it" "$REPORT6" && pass "N2: public repo uncommitted key says not pushed yet (not anyone can read it)" || fail "N2: public repo uncommitted key says not pushed yet (not anyone can read it)"
+grep -qE '^\| pub-stash \|.*\| GitHub, PUBLIC \|.*\| RED \|$' "$REPORT6" && grep -qi "pub-stash:.*not pushed yet" "$REPORT6" && ! grep -qi "pub-stash:.*anyone can read it" "$REPORT6" && pass "N2: public repo stashed key says not pushed yet (not anyone can read it)" || fail "N2: public repo stashed key says not pushed yet (not anyone can read it)"
+grep -qE '^\| z-pub-pushed \|.*\| GitHub, PUBLIC \|.*\| RED \|$' "$REPORT6" && grep -qi "z-pub-pushed:.*anyone can read it" "$REPORT6" && pass "N2: public repo pushed key says anyone can read it" || fail "N2: public repo pushed key says anyone can read it"
+grep -qE '^\*\*.*Next:.*z-pub-pushed' "$REPORT6" && pass "N2: Next names pushed public key (z-pub-pushed) over uncommitted one (a-pub-uncommitted)" || fail "N2: Next names pushed public key (z-pub-pushed) over uncommitted one (a-pub-uncommitted)"
+LEAKED6=0
+for fk in "$FK_N2_U" "$FK_N2_S" "$FK_N2_P"; do
+  if grep -qF "$fk" "$REPORT6" "$OUT6" 2>/dev/null; then LEAKED6=1; fi
+done
+[ "$LEAKED6" = 0 ] && pass "N2: no key value appears in scenario 6 report or output" || fail "N2: no key value appears in scenario 6 report or output"
 
 # The published page must carry the current script
 python3 -I - "$ROOT" <<'EOF' && pass "page is up to date (python3 page/build.py)" || fail "page is up to date (python3 page/build.py)"
