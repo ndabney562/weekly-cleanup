@@ -81,6 +81,7 @@ is_worktree_dir() {
   return 1
 }
 join_lines_comma() { awk 'NR>1{printf ", "} {printf "%s", $0}'; }
+md_cell() { printf '%s' "${1//|/\\|}"; }
 has_dot_part() {
   case "/$1" in */.*) return 0 ;; esac
   return 1
@@ -146,7 +147,7 @@ note_next_prio() { # prio msg
 count() { case $1 in RED) RED=$((RED+1)) ;; YELLOW) YELLOW=$((YELLOW+1)) ;; esac; }
 check() { # level name evidence [fix] [prio]
   count "$1"
-  CHECKS="$CHECKS| $2 | $1 | $3 |
+  CHECKS="$CHECKS| $(md_cell "$2") | $1 | $(md_cell "$3") |
 "
   if [ -n "${4:-}" ]; then
     local p="${5:-250}"
@@ -279,15 +280,10 @@ HAS_GIT=0
 if xcode-select -p >/dev/null 2>&1 || [ "$(command -v git)" != /usr/bin/git ]; then HAS_GIT=1; fi
 
 # Discover .git entries, skipping _backups, _maintenance, and dependency dirs.
-# Linked worktrees inside _worktrees are kept only so worktrees whose main repo is outside AI_DIR still appear once.
+# Linked worktrees and standalone clones inside _worktrees are both included.
 DISCOVERED_RAW=()
 while IFS= read -r -d '' g; do
   dir=$(dirname "$g")
-  rel=$(rel_to_ai "$dir")
-  if is_worktree_dir "$rel"; then
-    # Only include linked git worktrees (.git is a file), not standalone copies inside _worktrees
-    [ -f "$g" ] || continue
-  fi
   DISCOVERED_RAW+=("$dir")
 done < <(find "$AI_DIR" -maxdepth 4 \( -name node_modules -o -name .venv -o -name venv -o -name .build -o -name DerivedData -o -name Pods -o -name _maintenance -o -name _backups \) -prune -o -name .git -prune -print0 2>/dev/null)
 
@@ -315,9 +311,9 @@ G_KEY=()
 G_NAME=()
 G_HAS_REMOTE=()
 G_IS_GH=()
-G_SLUG=()
-G_CLONES=()    # newline-separated "common_dir|primary_folder"
-G_FOLDERS=()   # newline-separated physical working-tree paths
+G_SLUGS=()     # newline-separated distinct GitHub slugs across all clones in the group
+G_CLONES=()    # newline-separated "common_dir<TAB>primary_folder"
+G_FOLDERS=()   # newline-separated "common_dir<TAB>physical_folder"
 G_IS_MAIN=()   # 1 if G_NAME came from a non-worktree folder inside AI_DIR
 
 find_group() { # key -> sets FOUND_IDX (-1 if not found)
@@ -340,20 +336,39 @@ add_line_unique() { # current_multiline new_line -> stdout
   fi
 }
 
-upsert_clone() { # current_multiline common_dir new_path in_wt -> stdout
-  local cur="$1" cdir="$2" npath="$3" in_wt="$4"
+add_slugs_unique() { # current_multiline comma_slugs -> stdout
+  local cur="$1" csv="$2" s slc old_ifs="$IFS"
+  [ -n "$csv" ] || { printf '%s' "$cur"; return; }
+  IFS=','
+  for s in $csv; do
+    IFS="$old_ifs"
+    [ -n "$s" ] || continue
+    slc=$(printf '%s' "$s" | tr '[:upper:]' '[:lower:]')
+    if [ -z "$cur" ]; then
+      cur="$s"
+    elif ! printf '%s\n' "$cur" | tr '[:upper:]' '[:lower:]' | grep -qxF -- "$slc"; then
+      cur="$cur
+$s"
+    fi
+  done
+  IFS="$old_ifs"
+  printf '%s' "$cur"
+}
+
+upsert_clone() { # current_multiline common_dir new_path is_linked_wt -> stdout
+  local cur="$1" cdir="$2" npath="$3" is_lwt="$4"
   local out="" line found=0 c_d c_p c_rel
   if [ -n "$cur" ]; then
     while IFS= read -r line; do
       [ -n "$line" ] || continue
-      c_d="${line%%|*}"
-      c_p="${line#*|}"
+      c_d="${line%%	*}"
+      c_p="${line#*	}"
       if [ "$c_d" = "$cdir" ]; then
         found=1
-        if [ "$in_wt" = 0 ]; then
+        if [ "$is_lwt" = 0 ]; then
           c_rel=$(rel_to_ai "$c_p")
           if is_worktree_dir "$c_rel"; then
-            line="${cdir}|${npath}"
+            line="${cdir}	${npath}"
           fi
         fi
       fi
@@ -364,8 +379,8 @@ $cur
 EOF
   fi
   if [ "$found" = 0 ]; then
-    if [ -z "$out" ]; then out="${cdir}|${npath}"; else out="$out
-${cdir}|${npath}"; fi
+    if [ -z "$out" ]; then out="${cdir}	${npath}"; else out="$out
+${cdir}	${npath}"; fi
   fi
   printf '%s' "$out"
 }
@@ -384,19 +399,31 @@ if [ "$HAS_GIT" = 1 ]; then
       note_next_prio 250 "$rel: couldn't check this project. $fix"
       FIXES="$FIXES- **YELLOW** $rel: couldn't check this project. $fix
 "
-      PROJECTS="$PROJECTS| $rel | - | - | - | - | $(human "$(size_kb "$r_phys")") | YELLOW |
+      PROJECTS="$PROJECTS| $(md_cell "$rel") | - | - | - | - | $(human "$(size_kb "$r_phys")") | YELLOW |
 "
       continue
     fi
 
-    # Inspect remotes: normalise GitHub URL forms (https, ssh://, host aliases, trailing slash, user info)
+    gd_raw=$(git -C "$r_phys" rev-parse --git-dir 2>/dev/null) || gd_raw=""
+    git_dir_phys=""
+    if [ -n "$gd_raw" ]; then
+      git_dir_phys=$(cd "$r_phys" 2>/dev/null && cd "$gd_raw" 2>/dev/null && pwd -P) || git_dir_phys=""
+    fi
+    is_linked_wt=0
+    [ -n "$git_dir_phys" ] && [ "$git_dir_phys" != "$common_dir" ] && is_linked_wt=1
+
+    # Inspect remotes: normalise GitHub URL forms (https, ssh://, ssh.github.com, host aliases, trailing slash, user info)
     # without ever keeping or printing user info; look-alike hosts like github.com.example.org are not GitHub.
+    # origin's GitHub slug wins for project identity when origin is GitHub; otherwise the first other GitHub remote.
+    # All distinct GitHub slugs are returned so visibility is checked for every one of them.
     remote_info=$(git -C "$r_phys" remote -v 2>/dev/null | /usr/bin/perl -ne '
       chomp;
       my ($rname, $rest) = split(/\t/, $_, 2);
       next unless defined $rest && $rest ne "";
       $rest =~ s/ \((?:fetch|push)\)$//;
       my $u = $rest;
+      next if $u eq "";
+      $any_remote = 1;
       my ($is_gh, $slug) = (0, "");
       if ($u =~ m{^(?:https?|git)://(?:[^/\@]+\@)?github\.com(?::\d+)?/(.*)$}i) {
         $is_gh = 1;
@@ -405,14 +432,14 @@ if [ "$HAS_GIT" = 1 ]; then
         $p =~ s{\.git$}{}i;
         $p =~ s{/+$}{};
         $slug = $1 if $p =~ m{^([^/\s]+/[^/\s]+)$};
-      } elsif ($u =~ m{^ssh://(?:[^/\@]+\@)?github\.com(?:[-_][A-Za-z0-9_-]+)?(?::\d+)?/(.*)$}i) {
+      } elsif ($u =~ m{^ssh://(?:[^/\@]+\@)?(?:ssh\.)?github\.com(?:[-_][A-Za-z0-9_-]+)?(?::\d+)?/(.*)$}i) {
         $is_gh = 1;
         my $p = $1;
         $p =~ s{/+$}{};
         $p =~ s{\.git$}{}i;
         $p =~ s{/+$}{};
         $slug = $1 if $p =~ m{^([^/\s]+/[^/\s]+)$};
-      } elsif ($u =~ m{^(?:[^/\@:\s]+\@)?github\.com(?:[-_][A-Za-z0-9_-]+)?:(.*)$}i) {
+      } elsif ($u =~ m{^(?:[^/\@:\s]+\@)?(?:ssh\.)?github\.com(?:[-_][A-Za-z0-9_-]+)?:(.*)$}i) {
         $is_gh = 1;
         my $p = $1;
         $p =~ s{^/+}{};
@@ -421,18 +448,27 @@ if [ "$HAS_GIT" = 1 ]; then
         $p =~ s{/+$}{};
         $slug = $1 if $p =~ m{^([^/\s]+/[^/\s]+)$};
       }
-      if ($is_gh && $slug ne "") { $best = "1\t1\t$slug"; last; }
-      if ($is_gh && !defined $gh_noslug) { $gh_noslug = "1\t1\t"; }
-      if ($rname eq "origin" && !defined $any_origin) { $any_origin = "1\t0\t"; }
+      if ($is_gh) {
+        $any_gh = 1;
+        if ($slug ne "") {
+          my $lc = lc($slug);
+          push @slugs, $slug unless $seen_slug{$lc}++;
+          if ($rname eq "origin" && !defined $origin_slug) { $origin_slug = $slug; }
+          elsif ($rname ne "origin" && !defined $other_slug) { $other_slug = $slug; }
+        }
+      }
       END {
-        if (defined $best) { print "$best\n"; }
-        elsif (defined $gh_noslug) { print "$gh_noslug\n"; }
-        elsif (defined $any_origin) { print "$any_origin\n"; }
+        if ($any_gh) {
+          my $primary = defined($origin_slug) ? $origin_slug : (defined($other_slug) ? $other_slug : "");
+          print "1\t1\t$primary\t", join(",", @slugs), "\n";
+        } elsif ($any_remote) {
+          print "1\t0\t\t\n";
+        }
       }
     ')
-    has_remote=0; is_gh=0; slug=""
+    has_remote=0; is_gh=0; slug=""; all_slugs=""
     if [ -n "$remote_info" ]; then
-      IFS=$'\t' read -r has_remote is_gh slug <<EOF
+      IFS=$'\t' read -r has_remote is_gh slug all_slugs <<EOF
 $remote_info
 EOF
     fi
@@ -446,7 +482,7 @@ EOF
 
     rel=$(rel_to_ai "$r_phys")
     in_wt=0; is_worktree_dir "$rel" && in_wt=1
-    if [ "$in_wt" = 1 ]; then
+    if [ "$in_wt" = 1 ] && [ "$is_linked_wt" = 1 ]; then
       # If main repo is outside AI_DIR, use the main repo's basename (not _worktrees/...)
       main_base=$(basename "$(dirname "$common_dir")")
       disp_name="$main_base (worktree)"
@@ -460,13 +496,16 @@ EOF
       G_NAME+=("$disp_name")
       G_HAS_REMOTE+=("$has_remote")
       G_IS_GH+=("$is_gh")
-      G_SLUG+=("$slug")
-      G_CLONES+=("${common_dir}|${r_phys}")
-      G_FOLDERS+=("$r_phys")
+      G_SLUGS+=("$(add_slugs_unique "" "$all_slugs")")
+      G_CLONES+=("${common_dir}	${r_phys}")
+      G_FOLDERS+=("${common_dir}	${r_phys}")
       if [ "$in_wt" = 0 ]; then G_IS_MAIN+=(1); else G_IS_MAIN+=(0); fi
       gidx=$(( ${#G_KEY[@]} - 1 ))
     else
       gidx=$FOUND_IDX
+      [ "$has_remote" = 1 ] && G_HAS_REMOTE[$gidx]=1
+      [ "$is_gh" = 1 ] && G_IS_GH[$gidx]=1
+      G_SLUGS[$gidx]=$(add_slugs_unique "${G_SLUGS[$gidx]}" "$all_slugs")
       # Prefer a non-worktree folder name; among those, prefer no dot part, fewest parts, alphabetical
       if [ "$in_wt" = 0 ]; then
         if [ "${G_IS_MAIN[$gidx]}" = 0 ]; then
@@ -477,8 +516,8 @@ EOF
         fi
       fi
       # Record clone if new, or replace a worktree primary path with a non-worktree checkout
-      G_CLONES[$gidx]=$(upsert_clone "${G_CLONES[$gidx]}" "$common_dir" "$r_phys" "$in_wt")
-      G_FOLDERS[$gidx]=$(add_line_unique "${G_FOLDERS[$gidx]}" "$r_phys")
+      G_CLONES[$gidx]=$(upsert_clone "${G_CLONES[$gidx]}" "$common_dir" "$r_phys" "$is_linked_wt")
+      G_FOLDERS[$gidx]=$(add_line_unique "${G_FOLDERS[$gidx]}" "${common_dir}	${r_phys}")
     fi
 
     # Also list worktrees through git worktree list --porcelain of this repo and include any inside AI_DIR
@@ -490,7 +529,7 @@ EOF
           wt_phys=$(cd "$wt_path" && pwd -P 2>/dev/null) || continue
           case "$wt_phys" in
             "$AI_DIR_PHYS"|"$AI_DIR_PHYS"/*)
-              G_FOLDERS[$gidx]=$(add_line_unique "${G_FOLDERS[$gidx]}" "$wt_phys")
+              G_FOLDERS[$gidx]=$(add_line_unique "${G_FOLDERS[$gidx]}" "${common_dir}	${wt_phys}")
               ;;
           esac
           ;;
@@ -508,7 +547,7 @@ process_project_group() {
   local name="${G_NAME[$idx]}"
   local has_remote="${G_HAS_REMOTE[$idx]}"
   local is_gh="${G_IS_GH[$idx]}"
-  local slug="${G_SLUG[$idx]}"
+  local slugs_str="${G_SLUGS[$idx]}"
   local clones_str="${G_CLONES[$idx]}"
   local folders_str="${G_FOLDERS[$idx]}"
 
@@ -517,18 +556,19 @@ process_project_group() {
   local best_prio=999 best_msg=""
   local gh_check_failed=0
 
-  local CLONE_DIRS=() CLONE_PATHS=() FOLDERS=()
+  local CLONE_DIRS=() CLONE_PATHS=() FOLDER_CDIRS=() FOLDERS=()
   local line
   while IFS= read -r line; do
     [ -n "$line" ] || continue
-    CLONE_DIRS+=("${line%%|*}")
-    CLONE_PATHS+=("${line#*|}")
+    CLONE_DIRS+=("${line%%	*}")
+    CLONE_PATHS+=("${line#*	}")
   done <<EOF
 $clones_str
 EOF
   while IFS= read -r line; do
     [ -n "$line" ] || continue
-    FOLDERS+=("$line")
+    FOLDER_CDIRS+=("${line%%	*}")
+    FOLDERS+=("${line#*	}")
   done <<EOF
 $folders_str
 EOF
@@ -549,18 +589,32 @@ EOF
     fi
   }
 
-  # 1. Check GitHub visibility once per unique repo
+  # 1. Check GitHub visibility once per distinct GitHub slug of this project
   local remote="none" is_public=0
   if [ "$has_remote" = 1 ]; then
     if [ "$is_gh" = 1 ]; then
-      if [ -n "$slug" ]; then
-        local code
-        code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "https://api.github.com/repos/$slug" 2>/dev/null || echo "000")
-        case "$code" in
-          200) remote="GitHub, PUBLIC"; is_public=1 ;;
-          404) remote="GitHub, private or not found" ;;
-          *)   remote="GitHub, couldn't check"; gh_check_failed=1 ;;
-        esac
+      if [ -n "$slugs_str" ]; then
+        local any_pub=0 any_fail=0 s code
+        while IFS= read -r s; do
+          [ -n "$s" ] || continue
+          code=$(curl -s -L --max-redirs 5 --proto-redir =https -o /dev/null -w '%{http_code}' --max-time 5 "https://api.github.com/repos/$s" 2>/dev/null || echo "000")
+          case "$code" in
+            200) any_pub=1 ;;
+            404) ;;
+            *)   any_fail=1 ;;
+          esac
+        done <<EOF
+$slugs_str
+EOF
+        if [ "$any_pub" = 1 ]; then
+          remote="GitHub, PUBLIC"
+          is_public=1
+        elif [ "$any_fail" = 1 ]; then
+          remote="GitHub, couldn't check"
+          gh_check_failed=1
+        else
+          remote="GitHub, private or not found"
+        fi
       else
         remote="GitHub, couldn't check"
         gh_check_failed=1
@@ -608,6 +662,10 @@ EOF
   : > "$cur_keys_all"
 
   for f in "${FOLDERS[@]}"; do
+    # Skip folders with no work tree (e.g. .git file pointing to .bare); worktrees are checked separately
+    if [ "$(git -C "$f" rev-parse --is-inside-work-tree 2>/dev/null || true)" != "true" ]; then
+      continue
+    fi
     local frel
     frel=$(rel_to_ai "$f")
 
@@ -779,16 +837,22 @@ $sf"
     ' < "$cur_keys_all")
   fi
 
-  # 4. Scan git history on all branches (one pass per distinct clone / common_dir)
+  # 4. Scan git history on all branches and all stashes (one pass per distinct clone / common_dir)
   local hist_raw="$pdir/hist_raw.tsv"
   : > "$hist_raw"
 
   for f in "${CLONE_PATHS[@]}"; do
+    local stash_hashes=() sh
+    while IFS= read -r sh; do
+      [ -n "$sh" ] && stash_hashes+=("$sh")
+    done < <(git -C "$f" stash list --format='%H' 2>/dev/null)
+
     # Skip history scan if repo has no commits at all
-    git -C "$f" rev-parse --verify HEAD >/dev/null 2>&1 || [ -n "$(git -C "$f" for-each-ref --format=1 refs/heads 2>/dev/null)" ] || continue
+    git -C "$f" rev-parse --verify HEAD >/dev/null 2>&1 || [ -n "$(git -C "$f" for-each-ref --format=1 refs/heads 2>/dev/null)" ] || [ ${#stash_hashes[@]} -gt 0 ] || continue
 
     /usr/bin/perl -e 'alarm shift; exec @ARGV' "$SCAN_TIMEOUT" \
-      git -C "$f" -c core.quotepath=false log --all --format='===COMMIT:%h===' -p -U0 \
+      git -C "$f" -c core.quotepath=false log --all ${stash_hashes[@]+"${stash_hashes[@]}"} \
+        --format='===COMMIT:%h===' -c -p -U0 \
         --no-color --no-ext-diff --no-textconv --no-renames \
         --src-prefix=a/ --dst-prefix=b/ 2>/dev/null \
       | /usr/bin/perl -ne '
@@ -803,10 +867,13 @@ $sf"
               ["Stripe live key",      qr/(?<![A-Za-z0-9_])((?:sk|rk)_live_[0-9A-Za-z]{20,})/],
               ["private key",          qr/(-{5}BEGIN [A-Z0-9 ]*PRIVATE KEY-{5})/],
             );
+            $ncol = 1;
           }
-          if (/^===COMMIT:([0-9a-f]+)===$/) { $c = $1; $diff_file = ""; $in_hdr = 0; $file = ""; next; }
-          if (/^diff --git a\/(.+) b\/\1$/) { $diff_file = $1; $in_hdr = 1; $file = ""; next; }
-          if (/^diff --git "a\/(.+)" "b\/\1"$/) { $diff_file = $1; $in_hdr = 1; $file = ""; next; }
+          if (/^===COMMIT:([0-9a-f]+)===$/) { $c = $1; $diff_file = ""; $in_hdr = 0; $file = ""; $ncol = 1; next; }
+          if (/^diff --git a\/(.+) b\/\1$/) { $diff_file = $1; $in_hdr = 1; $file = ""; $ncol = 1; next; }
+          if (/^diff --git "a\/(.+)" "b\/\1"$/) { $diff_file = $1; $in_hdr = 1; $file = ""; $ncol = 1; next; }
+          if (/^diff --combined "(.+)"$/) { $diff_file = $1; $in_hdr = 1; $file = ""; $ncol = 2; next; }
+          if (/^diff --combined (.+)$/) { $diff_file = $1; $in_hdr = 1; $file = ""; $ncol = 2; next; }
           if ($in_hdr) {
             if (/^new file mode /) {
               if (defined $c && $diff_file ne ""
@@ -819,13 +886,17 @@ $sf"
             }
             if (/^\+\+\+ b\/(.*)/) { $file = $1; $file =~ s/\t$//; $in_hdr = 0; next; }
             if (/^\+\+\+ "b\/(.*)"\t?$/) { $file = $1; $in_hdr = 0; next; }
-            if (/^\+\+\+ \/dev\/null/ || /^Binary files / || /^@@ /) { $in_hdr = 0; next; }
+            if (/^(\@{2,}) /) { $ncol = length($1) - 1; $in_hdr = 0; next; }
+            if (/^\+\+\+ \/dev\/null/ || /^Binary files /) { $in_hdr = 0; next; }
             next;
           }
-          next unless defined $c && $file ne "" && /^\+(?!\+\+ )/;
+          if (/^(\@{2,}) /) { $ncol = length($1) - 1; next; }
+          next unless defined $c && $file ne "";
+          next unless length($_) > $ncol && substr($_, 0, $ncol) eq ("+" x $ncol);
+          next if $ncol == 1 && /^\+\+\+ /;
           next if $file =~ m{(?:^|/)cacert\.pem$};
           next unless /sk-|ghp_|gho_|ghs_|ghu_|github_pat_|AKIA|ASIA|AIza|xox|sk_live_|rk_live_|PRIVATE/;
-          my $text = substr($_, 1);
+          my $text = substr($_, $ncol);
           for my $p (@pats) {
             my ($kind, $re) = @$p;
             while ($text =~ /$re/g) {
@@ -948,8 +1019,12 @@ $sf"
     : > "$unpushed_shas"
     : > "$leftover_shas"
     local unpushed_folders=""
+    local unpushed_check_failed=0
 
-    for f in "${CLONE_PATHS[@]}"; do
+    local ci=0
+    while [ "$ci" -lt "${#CLONE_PATHS[@]}" ]; do
+      local cdir="${CLONE_DIRS[$ci]}"
+      f="${CLONE_PATHS[$ci]}"
       local rrefs=() rref
       while IFS= read -r rref; do
         [ -n "$rref" ] && rrefs+=("$rref")
@@ -961,22 +1036,48 @@ $sf"
         if [ "$track" = "[gone]" ]; then
           local shared=0
           for rref in ${rrefs[@]+"${rrefs[@]}"}; do
-            if git -C "$f" merge-base "refs/heads/$br" "$rref" >/dev/null 2>&1; then
+            if git -C "$f" merge-base "$br" "$rref" >/dev/null 2>&1; then
               shared=1
               break
             fi
           done
-          if [ "$shared" = 1 ]; then gone+=("refs/heads/$br"); else live+=("refs/heads/$br"); fi
+          if [ "$shared" = 1 ]; then gone+=("$br"); else live+=("$br"); fi
         else
-          live+=("refs/heads/$br")
+          live+=("$br")
         fi
-      done < <(git -C "$f" for-each-ref --format='%(refname:short) %(upstream:track)' refs/heads 2>/dev/null)
+      done < <(git -C "$f" for-each-ref --format='%(refname) %(upstream:track)' refs/heads 2>/dev/null)
+
+      # Include detached HEAD commits from folders belonging to this clone (unless reachable from a [gone] leftover branch)
+      local fi=0
+      while [ "$fi" -lt "${#FOLDERS[@]}" ]; do
+        if [ "${FOLDER_CDIRS[$fi]}" = "$cdir" ]; then
+          local fld="${FOLDERS[$fi]}"
+          if [ "$(git -C "$fld" rev-parse --is-inside-work-tree 2>/dev/null || true)" = "true" ] \
+             && ! git -C "$fld" symbolic-ref -q HEAD >/dev/null 2>&1; then
+            local dsha
+            dsha=$(git -C "$fld" rev-parse --verify -q HEAD 2>/dev/null || true)
+            if [ -n "$dsha" ]; then
+              local in_gone=0 gbr
+              for gbr in ${gone[@]+"${gone[@]}"}; do
+                if git -C "$f" merge-base --is-ancestor "$dsha" "$gbr" 2>/dev/null; then
+                  in_gone=1
+                  break
+                fi
+              done
+              [ "$in_gone" = 0 ] && live+=("$dsha")
+            fi
+          fi
+        fi
+        fi=$((fi + 1))
+      done
 
       local c_unpushed=0
       if [ ${#live[@]} -gt 0 ]; then
-        local shas
-        shas=$(git -C "$f" rev-list "${live[@]}" --not --remotes 2>/dev/null || true)
-        if [ -n "$shas" ]; then
+        local shas rev_rc=0
+        shas=$(git -C "$f" rev-list "${live[@]}" --not --remotes 2>/dev/null) || rev_rc=$?
+        if [ "$rev_rc" -ne 0 ]; then
+          unpushed_check_failed=1
+        elif [ -n "$shas" ]; then
           printf '%s\n' "$shas" >> "$unpushed_shas"
           c_unpushed=$(printf '%s\n' "$shas" | wc -l | tr -d ' ')
         fi
@@ -985,8 +1086,11 @@ $sf"
         unpushed_folders=$(add_line_unique "$unpushed_folders" "$(rel_to_ai "$f")")
       fi
       if [ ${#gone[@]} -gt 0 ]; then
-        git -C "$f" rev-list "${gone[@]}" --not --remotes ${live[@]+"${live[@]}"} 2>/dev/null >> "$leftover_shas" || true
+        local g_rc=0
+        git -C "$f" rev-list "${gone[@]}" --not --remotes ${live[@]+"${live[@]}"} 2>/dev/null >> "$leftover_shas" || g_rc=$?
+        [ "$g_rc" -ne 0 ] && unpushed_check_failed=1
       fi
+      ci=$((ci + 1))
     done
 
     unpushed=$(sort -u "$unpushed_shas" | grep -c '.' || true)
@@ -1016,6 +1120,13 @@ $sf"
           230 "$flab"
       fi
     fi
+
+    if [ "$unpushed_check_failed" = 1 ]; then
+      p_issue YELLOW "couldn't check unpushed work" \
+        "Run git status and git log in this project to check for unpushed commits (5 min)" \
+        250
+      [ "$unpushed" = 0 ] && unpushed="?"
+    fi
   fi
 
   # 6. Stashes (checked once per distinct clone / common_dir so worktrees are not double-counted)
@@ -1044,6 +1155,9 @@ $sf"
   # 7. Unsaved changes (summed for table, judged per folder for idle > 7 days)
   local dirty=0
   for f in "${FOLDERS[@]}"; do
+    if [ "$(git -C "$f" rev-parse --is-inside-work-tree 2>/dev/null || true)" != "true" ]; then
+      continue
+    fi
     local fd f_ct f_idle=9999 f_active=0
     fd=$(git -C "$f" status --porcelain 2>/dev/null | wc -l | tr -d ' ')
     dirty=$((dirty + fd))
@@ -1105,7 +1219,7 @@ $sf"
 
   printf '%s\n' "$row_level" > "$pdir/level.txt"
   printf '| %s | %s | %s | %s | %s | %s | %s |\n' \
-    "$name" "$last" "$remote" "$dirty" "$unpushed" "$size" "$row_level" > "$pdir/row.txt"
+    "$(md_cell "$name")" "$last" "$remote" "$dirty" "$unpushed" "$size" "$row_level" > "$pdir/row.txt"
   printf '%s' "$fixes_out" > "$pdir/fixes.txt"
   printf '%s' "$notes_out" > "$pdir/notes.txt"
   printf '%s\n%s\n' "$best_prio" "$best_msg" > "$pdir/next.txt"
@@ -1158,7 +1272,7 @@ while [ $gidx -lt ${#G_KEY[@]} ]; do
     note_next_prio 250 "$pname: couldn't check this project. $fix"
     FIXES="$FIXES- **YELLOW** $pname: couldn't check this project. $fix
 "
-    PROJECTS="$PROJECTS| $pname | - | - | - | - | - | YELLOW |
+    PROJECTS="$PROJECTS| $(md_cell "$pname") | - | - | - | - | - | YELLOW |
 "
   fi
   gidx=$((gidx+1))
@@ -1187,10 +1301,10 @@ for d in "$AI_DIR"/*/; do
     note_next_prio 220 "$name: $fix"
     FIXES="$FIXES- **YELLOW** $name: edited this week, not backed up anywhere. $fix
 "
-    PROJECTS="$PROJECTS| $name | this week | none (no git) | - | - | $(human "$(size_kb "$d")") | YELLOW |
+    PROJECTS="$PROJECTS| $(md_cell "$name") | this week | none (no git) | - | - | $(human "$(size_kb "$d")") | YELLOW |
 "
   else
-    PROJECTS="$PROJECTS| $name | 7+ days ago | none (no git) | - | - | $(human "$(size_kb "$d")") | INFO |
+    PROJECTS="$PROJECTS| $(md_cell "$name") | 7+ days ago | none (no git) | - | - | $(human "$(size_kb "$d")") | INFO |
 "
   fi
 done
@@ -1214,7 +1328,7 @@ TOTAL_C=0; SAFE_C=0; CANDS=""; n=0
 for i in $ORDER; do
   n=$((n+1)); TOTAL_C=$((TOTAL_C + C_KB[i]))
   [ "${C_SAFE[$i]}" = yes ] && SAFE_C=$((SAFE_C + C_KB[i]))
-  CANDS="$CANDS| $n | ${C_PATH[$i]/#$HOME/~} | $(human "${C_KB[$i]}") | ${C_SAFE[$i]} | ${C_WHY[$i]} |
+  CANDS="$CANDS| $n | $(md_cell "${C_PATH[$i]/#$HOME/~}") | $(human "${C_KB[$i]}") | ${C_SAFE[$i]} | ${C_WHY[$i]} |
 "
 done
 
@@ -1302,7 +1416,7 @@ gidx=0
 while [ "$HAS_GIT" = 1 ] && [ $gidx -lt ${#G_CLONES[@]} ]; do
   while IFS= read -r cline; do
     [ -n "$cline" ] || continue
-    r=${cline#*|}
+    r=${cline#*	}
     if git -C "$r" worktree list --porcelain 2>/dev/null | grep -q '^prunable'; then
       printf '\nTidy leftover worktree records in %s? (only removes records of folders already gone) [y/N] ' "${r##*/}"
       read -r a < /dev/tty

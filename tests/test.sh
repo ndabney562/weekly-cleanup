@@ -16,6 +16,7 @@ T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 BIN="$T/bin"
 mkdir -p "$BIN"
 CURL_LOG="$T/curl.log"
+CURL_ARGS_LOG="$T/curl-args.log"
 cat > "$BIN/curl" <<'CURLEOF'
 #!/bin/bash
 url=""
@@ -23,8 +24,9 @@ for a in "$@"; do
   case "$a" in https://*|http://*) url="$a" ;; esac
 done
 printf '%s\n' "$url" >> "${FAKE_CURL_LOG:-/dev/null}"
+printf '%s\n' "$*" >> "${FAKE_CURL_ARGS_LOG:-/dev/null}"
 case "$url" in
-  */repos/acme/pub-clean|*/repos/acme/pub-leak|*/repos/acme/pub-test-key|*/repos/acme/pub-alias-leak) printf '200' ;;
+  */repos/acme/pub-clean|*/repos/acme/pub-leak|*/repos/acme/pub-test-key|*/repos/acme/pub-alias-leak|*/repos/acme/pub-origin|*/repos/acme/pub-mirror|*/repos/acme/pub-clone-extra) printf '200' ;;
   */repos/acme/rate-limited) printf '403' ;;
   *) printf '404' ;;
 esac
@@ -32,6 +34,7 @@ CURLEOF
 chmod +x "$BIN/curl"
 export PATH="$BIN:$PATH"
 export FAKE_CURL_LOG="$CURL_LOG"
+export FAKE_CURL_ARGS_LOG="$CURL_ARGS_LOG"
 
 H="$T/home"; AI="$H/My AI"
 mkdir -p "$H/Downloads" "$H/.Trash" "$H/Library/Caches/pip" "$AI/notes" "$AI/app" "$AI/merged"
@@ -357,15 +360,18 @@ H3="$T/home3"; AI3="$H3/AI3"; BIN3="$T/bin3"
 mkdir -p "$H3/Downloads" "$H3/.Trash" "$AI3" "$BIN3"
 make_gh_repo "$AI3/scan-fail" "$T/bare-sf.git" "acme/scan-fail"
 make_gh_repo "$AI3/worker-die" "$T/bare-wd.git" "acme/worker-die"
+make_gh_repo "$AI3/revlist-fail" "$T/bare-rlf.git" "acme/revlist-fail"
 REAL_GIT=$(command -v git)
 cat > "$BIN3/git" <<GITEOF
 #!/bin/bash
 is_wd=0
+is_rlf=0
 for a in "\$@"; do
-  case "\$a" in *worker-die*) is_wd=1 ;; esac
+  case "\$a" in *worker-die*) is_wd=1 ;; *revlist-fail*) is_rlf=1 ;; esac
 done
 for a in "\$@"; do
   if [ "\$a" = "grep" ]; then exit 2; fi
+  if [ "\$is_rlf" = 1 ] && [ "\$a" = "rev-list" ]; then exit 128; fi
   if [ "\$is_wd" = 1 ] && [ "\$a" = "rev-parse" ]; then
     # Kill the worker subshell only during the history check (--verify HEAD), not during discovery (--git-common-dir)
     for b in "\$@"; do
@@ -381,11 +387,13 @@ PATH="$BIN3:$PATH" HOME="$H3" /bin/bash "$SCRIPT" "$AI3" </dev/null >"$OUT3" 2>&
 REPORT3=$(ls "$AI3"/_maintenance/reports/CLEANUP-*.md 2>/dev/null | head -1)
 grep -qE '^\| scan-fail \|.*\| YELLOW \|$' "$REPORT3" && has "$REPORT3" "couldn't finish the key check" "failed key scan is YELLOW and never GREEN" || fail "failed key scan is YELLOW and never GREEN"
 grep -qE '^\| worker-die \|.*\| YELLOW \|$' "$REPORT3" && has "$REPORT3" "worker-die: couldn't check this project" "dead project worker reported as YELLOW couldn't check" || fail "dead project worker reported as YELLOW couldn't check"
+grep -qE '^\| revlist-fail \|.*\| YELLOW \|$' "$REPORT3" && ! grep -qE '^\| revlist-fail \|[^|]*\|[^|]*\|[^|]*\| 0 \|' "$REPORT3" && has "$REPORT3" "revlist-fail: couldn't check unpushed work" "F11: rev-list failure is YELLOW, never reports 0" || fail "F11: rev-list failure is YELLOW, never reports 0"
 
-# --- Scenario 4: Round 3 review findings (1-6) ---
+# --- Scenario 4: Round 3 & Round 4 review findings ---
 H4="$T/home4"; AI4="$H4/AI4"
 mkdir -p "$H4/Downloads" "$H4/.Trash" "$AI4"
 : > "$CURL_LOG"
+: > "$CURL_ARGS_LOG"
 
 FK_R3_A="sk-""AaBbCc1111111111""DdEeFf22222222"
 FK_R3_B="sk-""GgHhIi3333333333""JjKkLl44444444"
@@ -517,6 +525,171 @@ git -C "$AI4/multi-privkey" add keys.txt && commit "$AI4/multi-privkey" "add pri
 MPK_C2=$(git -C "$AI4/multi-privkey" rev-parse --short HEAD)
 git -C "$AI4/multi-privkey" update-ref refs/remotes/origin/main "$(git -C "$AI4/multi-privkey" rev-parse HEAD)"
 
+# F9 (Finding 1). Project identity prefers origin; visibility checked for all distinct GitHub slugs
+make_gh_repo "$AI4/id-proj-a" "$T/bare-ipa.git" "acme/id-proj-a"
+git -C "$AI4/id-proj-a" remote add backup "https://github.com/acme/shared-extra.git"
+make_gh_repo "$AI4/id-proj-b" "$T/bare-ipb.git" "acme/id-proj-b"
+git -C "$AI4/id-proj-b" remote add backup "https://github.com/acme/shared-extra.git"
+
+make_gh_repo "$AI4/pub-origin-priv-backup" "$T/bare-popb.git" "acme/pub-origin"
+git -C "$AI4/pub-origin-priv-backup" remote add backup "https://github.com/acme/priv-backup.git"
+
+make_gh_repo "$AI4/priv-origin-pub-mirror" "$T/bare-popm.git" "acme/priv-origin"
+git -C "$AI4/priv-origin-pub-mirror" remote add z-mirror "https://github.com/acme/pub-mirror.git"
+
+make_gh_repo "$AI4/union-clone-a" "$T/bare-uca.git" "acme/union-clones"
+git clone -q "$T/bare-uca.git" "$AI4/union-clone-b"
+git -C "$AI4/union-clone-b" remote set-url origin "https://github.com/acme/union-clones.git"
+git -C "$AI4/union-clone-b" remote add z-mirror "https://github.com/acme/pub-clone-extra.git"
+
+# F10 (Finding 2). History scan: merge conflict key, merge .env, older stash unstaged key, stash -u untracked key, normal merge not doubled
+FK_M1="sk-""MergeKey1111111111""AaBbCcDdEeFf11"
+FK_ST_OLD="ghp_""OlderStashKey123456""7890abcdef1234567"
+FK_ST_U="AKIA""STASHUNTRACK12""34"
+FK_NM="sk-""NormMerge111111111""XxYyZz22222222"
+
+# F10a. Key added in merge conflict resolution, then deleted
+make_gh_repo "$AI4/merge-conflict-key" "$T/bare-mck2.git" "acme/merge-conflict-key"
+echo "line1" > "$AI4/merge-conflict-key/conf.py"
+git -C "$AI4/merge-conflict-key" add conf.py && commit "$AI4/merge-conflict-key" "base"
+git -C "$AI4/merge-conflict-key" checkout -q -b side
+echo "side-val" > "$AI4/merge-conflict-key/conf.py"
+git -C "$AI4/merge-conflict-key" add conf.py && commit "$AI4/merge-conflict-key" "side edit"
+git -C "$AI4/merge-conflict-key" checkout -q -
+echo "main-val" > "$AI4/merge-conflict-key/conf.py"
+git -C "$AI4/merge-conflict-key" add conf.py && commit "$AI4/merge-conflict-key" "main edit"
+git -C "$AI4/merge-conflict-key" merge --no-commit side >/dev/null 2>&1 || true
+printf 'SECRET = "%s"\n' "$FK_M1" > "$AI4/merge-conflict-key/conf.py"
+git -C "$AI4/merge-conflict-key" add conf.py && commit "$AI4/merge-conflict-key" "resolve conflict with key"
+MCK_MERGE=$(git -C "$AI4/merge-conflict-key" rev-parse --short HEAD)
+echo "clean" > "$AI4/merge-conflict-key/conf.py"
+git -C "$AI4/merge-conflict-key" add conf.py && commit "$AI4/merge-conflict-key" "remove key"
+git -C "$AI4/merge-conflict-key" update-ref refs/remotes/origin/main "$(git -C "$AI4/merge-conflict-key" rev-parse HEAD)"
+
+# F10b. .env added in a merge commit, then deleted
+make_gh_repo "$AI4/merge-env-hist" "$T/bare-meh.git" "acme/merge-env-hist"
+git -C "$AI4/merge-env-hist" checkout -q -b b1
+echo "b1" > "$AI4/merge-env-hist/b1.txt"
+git -C "$AI4/merge-env-hist" add b1.txt && commit "$AI4/merge-env-hist" "b1"
+git -C "$AI4/merge-env-hist" checkout -q -
+echo "m1" > "$AI4/merge-env-hist/m1.txt"
+git -C "$AI4/merge-env-hist" add m1.txt && commit "$AI4/merge-env-hist" "m1"
+git -C "$AI4/merge-env-hist" merge --no-commit --no-ff b1 >/dev/null 2>&1 || true
+echo "DB_PASS=secret" > "$AI4/merge-env-hist/.env"
+git -C "$AI4/merge-env-hist" add .env && commit "$AI4/merge-env-hist" "merge adding env"
+git -C "$AI4/merge-env-hist" rm -q .env && commit "$AI4/merge-env-hist" "rm env"
+git -C "$AI4/merge-env-hist" update-ref refs/remotes/origin/main "$(git -C "$AI4/merge-env-hist" rev-parse HEAD)"
+
+# F10c. Key in unstaged edit in an OLDER stash (two stashes present)
+make_gh_repo "$AI4/older-stash-key" "$T/bare-osk.git" "acme/older-stash-key"
+echo "clean" > "$AI4/older-stash-key/app.py"
+git -C "$AI4/older-stash-key" add app.py && commit "$AI4/older-stash-key" "add app"
+git -C "$AI4/older-stash-key" update-ref refs/remotes/origin/main "$(git -C "$AI4/older-stash-key" rev-parse HEAD)"
+printf 'GH = "%s"\n' "$FK_ST_OLD" >> "$AI4/older-stash-key/app.py"
+git -C "$AI4/older-stash-key" -c user.name=t -c user.email=t@t.invalid stash push -q -m "older-unstaged"
+echo "harmless" >> "$AI4/older-stash-key/README.md"
+git -C "$AI4/older-stash-key" -c user.name=t -c user.email=t@t.invalid stash push -q -m "newer-harmless"
+
+# F10d. Key in an untracked file saved with git stash -u
+make_gh_repo "$AI4/stash-u-key" "$T/bare-suk.git" "acme/stash-u-key"
+printf 'AWS = "%s"\n' "$FK_ST_U" > "$AI4/stash-u-key/untracked_secret.py"
+git -C "$AI4/stash-u-key" -c user.name=t -c user.email=t@t.invalid stash push -q -u -m "untracked-stash"
+
+# F10e. Normal merge (clean auto-merge of two edits to same file) must NOT list key twice
+make_gh_repo "$AI4/normal-merge-once" "$T/bare-nmo.git" "acme/normal-merge-once"
+printf 'top\nmid1\nmid2\nmid3\nmid4\nbottom\n' > "$AI4/normal-merge-once/shared.py"
+git -C "$AI4/normal-merge-once" add shared.py && commit "$AI4/normal-merge-once" "base shared"
+git -C "$AI4/normal-merge-once" checkout -q -b feat-key
+printf 'K = "%s"\nmid1\nmid2\nmid3\nmid4\nbottom\n' "$FK_NM" > "$AI4/normal-merge-once/shared.py"
+git -C "$AI4/normal-merge-once" add shared.py && commit "$AI4/normal-merge-once" "add key on branch"
+NMO_KEY_C=$(git -C "$AI4/normal-merge-once" rev-parse --short HEAD)
+git -C "$AI4/normal-merge-once" checkout -q -
+printf 'top\nmid1\nmid2\nmid3\nmid4\nbottom-edited\n' > "$AI4/normal-merge-once/shared.py"
+git -C "$AI4/normal-merge-once" add shared.py && commit "$AI4/normal-merge-once" "edit bottom on main"
+git -C "$AI4/normal-merge-once" -c user.name=t -c user.email=t@t.invalid merge -q --no-ff -m "normal merge" feat-key >/dev/null 2>&1
+git -C "$AI4/normal-merge-once" update-ref refs/remotes/origin/main "$(git -C "$AI4/normal-merge-once" rev-parse HEAD)"
+
+# F11a (Finding 3). Branch and tag both named 'release'
+make_gh_repo "$AI4/tag-branch-clash" "$T/bare-tbc.git" "acme/tag-branch-clash"
+git -C "$AI4/tag-branch-clash" checkout -q -b release
+echo "rel" > "$AI4/tag-branch-clash/rel.txt"
+git -C "$AI4/tag-branch-clash" add rel.txt && commit "$AI4/tag-branch-clash" "unpushed release"
+git -C "$AI4/tag-branch-clash" tag release
+
+# F12 (Finding 4). Detached HEAD worktrees: unpushed (1), pushed (0), and [gone] leftover (0 +1 leftover)
+make_gh_repo "$AI4/detach-unpushed" "$T/bare-du.git" "acme/detach-unpushed"
+git -C "$AI4/detach-unpushed" worktree add -q --detach "$AI4/_worktrees/det-unp" HEAD
+echo "det" > "$AI4/_worktrees/det-unp/d.txt"
+git -C "$AI4/_worktrees/det-unp" add d.txt && commit "$AI4/_worktrees/det-unp" "detached local commit"
+
+make_gh_repo "$AI4/detach-pushed" "$T/bare-dp.git" "acme/detach-pushed"
+git -C "$AI4/detach-pushed" worktree add -q --detach "$AI4/_worktrees/det-ok" HEAD
+
+git init -q --bare "$T/bare-dg.git"
+mkdir -p "$AI4/detach-gone"
+git -C "$AI4/detach-gone" init -q && echo x > "$AI4/detach-gone/a.txt"
+git -C "$AI4/detach-gone" add a.txt && commit "$AI4/detach-gone" init
+git -C "$AI4/detach-gone" remote add origin "$T/bare-dg.git"
+git -C "$AI4/detach-gone" push -q -u origin HEAD:refs/heads/main 2>/dev/null
+git -C "$AI4/detach-gone" checkout -q -b gone-br && echo g > "$AI4/detach-gone/g.txt"
+git -C "$AI4/detach-gone" add g.txt && commit "$AI4/detach-gone" "gone commit"
+git -C "$AI4/detach-gone" push -q -u origin gone-br 2>/dev/null
+git -C "$AI4/detach-gone" push -q origin --delete gone-br 2>/dev/null
+git -C "$AI4/detach-gone" fetch -q --prune origin
+git -C "$AI4/detach-gone" checkout -q -
+git -C "$AI4/detach-gone" worktree add -q --detach "$AI4/_worktrees/det-gone" gone-br
+git -C "$AI4/detach-gone" remote set-url origin "https://github.com/acme/detach-gone.git"
+
+# F14 (Finding 6). Non-GitHub remote named 'gitlab' only, fully pushed, active
+git init -q --bare "$T/bare-gl.git"
+mkdir -p "$AI4/gitlab-only"
+git -C "$AI4/gitlab-only" init -q && echo hi > "$AI4/gitlab-only/a.txt"
+git -C "$AI4/gitlab-only" add a.txt && commit "$AI4/gitlab-only" init
+git -C "$AI4/gitlab-only" remote add gitlab "$T/bare-gl.git"
+git -C "$AI4/gitlab-only" push -q -u gitlab HEAD:refs/heads/main 2>/dev/null
+
+# F15 (Finding 7). Standalone clone directly inside _worktrees with unpushed commit
+make_gh_repo "$AI4/_worktrees/standalone-wt" "$T/bare-swt.git" "acme/standalone-wt"
+echo "local" > "$AI4/_worktrees/standalone-wt/local.txt"
+git -C "$AI4/_worktrees/standalone-wt" add local.txt && commit "$AI4/_worktrees/standalone-wt" "unpushed standalone"
+
+# F16 (Finding 8). Bare-repo-with-worktrees layout (.git file -> .bare, worktrees beside it)
+make_gh_repo "$T/src-bare-clean" "$T/bare-bwc-rem.git" "acme/bare-wt-clean"
+mkdir -p "$AI4/bare-wt-clean"
+git clone -q --bare "$T/bare-bwc-rem.git" "$AI4/bare-wt-clean/.bare"
+echo "gitdir: ./.bare" > "$AI4/bare-wt-clean/.git"
+git -C "$AI4/bare-wt-clean" config remote.origin.fetch "+refs/heads/*:refs/remotes/origin/*"
+git -C "$AI4/bare-wt-clean" fetch -q origin
+git -C "$AI4/bare-wt-clean" remote set-url origin "https://github.com/acme/bare-wt-clean.git"
+git -C "$AI4/bare-wt-clean" worktree add -q "$AI4/bare-wt-clean/main" main
+
+make_gh_repo "$T/src-bare-leak" "$T/bare-bwl-rem.git" "acme/bare-wt-leak"
+echo "S=1" > "$T/src-bare-leak/.env"
+git -C "$T/src-bare-leak" add .env && commit "$T/src-bare-leak" "add env"
+git -C "$T/src-bare-leak" rm -q .env && commit "$T/src-bare-leak" "rm env"
+git -C "$T/src-bare-leak" push -q "$T/bare-bwl-rem.git" HEAD:refs/heads/main 2>/dev/null
+mkdir -p "$AI4/bare-wt-leak"
+git clone -q --bare "$T/bare-bwl-rem.git" "$AI4/bare-wt-leak/.bare"
+echo "gitdir: ./.bare" > "$AI4/bare-wt-leak/.git"
+git -C "$AI4/bare-wt-leak" config remote.origin.fetch "+refs/heads/*:refs/remotes/origin/*"
+git -C "$AI4/bare-wt-leak" fetch -q origin
+git -C "$AI4/bare-wt-leak" remote set-url origin "https://github.com/acme/bare-wt-leak.git"
+git -C "$AI4/bare-wt-leak" worktree add -q "$AI4/bare-wt-leak/main" main
+printf 'K = "%s"\n' "$FK_OAI" > "$AI4/bare-wt-leak/main/README.md"
+
+# F18 (Finding 10). ssh.github.com accepted; look-alike hosts rejected
+make_gh_repo "$AI4/gh-ssh443" "$T/bare-gs443.git" "acme/gh-ssh443"
+git -C "$AI4/gh-ssh443" remote set-url origin "ssh://git@ssh.github.com:443/acme/gh-ssh443.git"
+
+make_gh_repo "$AI4/gh-ssh-scp" "$T/bare-gsscp.git" "acme/gh-ssh-scp"
+git -C "$AI4/gh-ssh-scp" remote set-url origin "git@ssh.github.com:acme/gh-ssh-scp.git"
+
+make_gh_repo "$AI4/lookalike-ssh1" "$T/bare-ls1.git" "acme/la1"
+git -C "$AI4/lookalike-ssh1" remote set-url origin "ssh://git@ssh.github.com.example.org:443/acme/la1.git"
+
+make_gh_repo "$AI4/lookalike-ssh2" "$T/bare-ls2.git" "acme/la2"
+git -C "$AI4/lookalike-ssh2" remote set-url origin "git@notssh.github.com:acme/la2.git"
+
 OUT4="$T/out4.txt"
 HOME="$H4" /bin/bash "$SCRIPT" "$AI4" </dev/null >"$OUT4" 2>&1
 REPORT4=$(ls "$AI4"/_maintenance/reports/CLEANUP-*.md 2>/dev/null | head -1)
@@ -569,6 +742,66 @@ grep -q "empty-clone:.*already deleted from GitHub" "$REPORT4" && fail "F7: empt
 # F8 assertions
 grep -q "multi-privkey: possible key in git history:.*keys\.txt ($MPK_C1, private key)" "$REPORT4" && pass "F8: older private key commit (commit 1) listed" || fail "F8: older private key commit (commit 1) listed"
 grep -q "multi-privkey: possible key in git history:.*keys\.txt ($MPK_C2, private key)" "$REPORT4" && pass "F8: newer private key commit (commit 2) listed" || fail "F8: newer private key commit (commit 2) listed"
+
+# F9 (Finding 1) assertions
+grep -qE '^\| id-proj-a \|' "$REPORT4" && grep -qE '^\| id-proj-b \|' "$REPORT4" && pass "F9: two projects with different origins and same extra GitHub remote stay two rows" || fail "F9: two projects with different origins and same extra GitHub remote stay two rows"
+grep -qE '^\| pub-origin-priv-backup \|.*\| GitHub, PUBLIC \|' "$REPORT4" && pass "F9: private backup + public origin treated as PUBLIC" || fail "F9: private backup + public origin treated as PUBLIC"
+grep -qE '^\| priv-origin-pub-mirror \|.*\| GitHub, PUBLIC \|' "$REPORT4" && pass "F9: private origin + public extra remote treated as PUBLIC" || fail "F9: private origin + public extra remote treated as PUBLIC"
+grep -qE '^\| union-clone-[ab] \|.*\| GitHub, PUBLIC \|' "$REPORT4" && pass "F9: grouped clones keep union of GitHub slugs for visibility" || fail "F9: grouped clones keep union of GitHub slugs for visibility"
+
+# F10 (Finding 2) assertions
+grep -qE '^\| merge-conflict-key \|.*\| RED \|$' "$REPORT4" && grep -q "merge-conflict-key: possible key in git history:.*conf\.py ($MCK_MERGE, OpenAI/Anthropic key)" "$REPORT4" && pass "F10: key added in merge conflict resolution then deleted is caught" || fail "F10: key added in merge conflict resolution then deleted is caught"
+grep -qE '^\| merge-env-hist \|.*\| RED \|$' "$REPORT4" && has "$REPORT4" "merge-env-hist: secret file(s) in git history: .env" "F10: .env added in merge commit then deleted is caught" || fail "F10: .env added in merge commit then deleted is caught"
+grep -qE '^\| older-stash-key \|.*\| RED \|$' "$REPORT4" && grep -q "older-stash-key: possible key in git history:.*app\.py.*GitHub token" "$REPORT4" && pass "F10: key in unstaged edit in older stash is caught" || fail "F10: key in unstaged edit in older stash is caught"
+grep -qE '^\| stash-u-key \|.*\| RED \|$' "$REPORT4" && grep -q "stash-u-key: possible key in git history:.*untracked_secret\.py.*AWS key" "$REPORT4" && pass "F10: key in untracked file saved with stash -u is caught" || fail "F10: key in untracked file saved with stash -u is caught"
+NMO_CNT=$(grep "normal-merge-once: possible key in git history:" "$REPORT4" | grep -o "shared\.py (" | wc -l | tr -d ' ')
+[ "$NMO_CNT" = 1 ] && grep -q "normal-merge-once: possible key in git history:.*shared\.py ($NMO_KEY_C, OpenAI/Anthropic key)" "$REPORT4" && pass "F10: normal merge lists key only once" || fail "F10: normal merge lists key only once (got $NMO_CNT)"
+LEAKED_F10=0
+for fk in "$FK_M1" "$FK_ST_OLD" "$FK_ST_U" "$FK_NM"; do
+  if grep -qF "$fk" "$REPORT4" "$OUT4" 2>/dev/null; then LEAKED_F10=1; fi
+done
+[ "$LEAKED_F10" = 0 ] && pass "F10: no F10 key value appears in report or output" || fail "F10: no F10 key value appears in report or output"
+
+# F11a (Finding 3) assertions
+grep -qE '^\| tag-branch-clash \|.*\| 1 \|.*\| YELLOW \|$' "$REPORT4" && has "$REPORT4" "tag-branch-clash: 1 commit(s) not on GitHub yet" "F11: branch and tag both named release counts 1 unpushed" || fail "F11: branch and tag both named release counts 1 unpushed"
+
+# F12 (Finding 4) assertions
+grep -qE '^\| detach-unpushed \|.*\| 1 \|.*\| YELLOW \|$' "$REPORT4" && pass "F12: detached worktree with 1 local commit counts 1" || fail "F12: detached worktree with 1 local commit counts 1"
+grep -qE '^\| detach-pushed \|.*\| 0 \|.*\| GREEN \|$' "$REPORT4" && pass "F12: detached worktree on pushed commit counts 0" || fail "F12: detached worktree on pushed commit counts 0"
+grep -qE '^\| detach-gone \|.*\| 0 \(\+1 leftover\) \|.*\| GREEN \|$' "$REPORT4" && pass "F12: detached worktree on [gone] leftover stays leftover, not unpushed" || fail "F12: detached worktree on [gone] leftover stays leftover, not unpushed"
+
+# F14 (Finding 6) assertions
+grep -qE '^\| gitlab-only \|.*\| not GitHub \|.*\| 0 \|.*\| YELLOW \|$' "$REPORT4" && pass "F14: non-GitHub remote named gitlab shows not GitHub and YELLOW" || fail "F14: non-GitHub remote named gitlab shows not GitHub and YELLOW"
+grep -q "gitlab-only: worked on this week but not backed up" "$REPORT4" && fail "F14: gitlab-only never shows RED not backed up" || pass "F14: gitlab-only never shows RED not backed up"
+
+# F15 (Finding 7) assertions
+grep -qE '^\| _worktrees/standalone-wt \|.*\| 1 \|.*\| YELLOW \|$' "$REPORT4" && pass "F15: standalone clone directly inside _worktrees appears with 1 unpushed" || fail "F15: standalone clone directly inside _worktrees appears with 1 unpushed"
+
+# F16 (Finding 8) assertions
+grep -qE '^\| bare-wt-clean \|.*\| GREEN \|$' "$REPORT4" && ! grep -q "bare-wt-clean: couldn't finish the key check" "$REPORT4" && pass "F16: bare-with-worktrees layout stays GREEN without false key-check error" || fail "F16: bare-with-worktrees layout stays GREEN without false key-check error"
+grep -qE '^\| bare-wt-leak \|.*\| RED \|$' "$REPORT4" && has "$REPORT4" "bare-wt-leak: secret file(s) in git history: .env" "F16: bare-with-worktrees still scans history" && grep -q "bare-wt-leak.*README\.md:1" "$REPORT4" && ! grep -q "bare-wt-leak: couldn't finish the key check" "$REPORT4" && pass "F16: bare-with-worktrees checks worktrees without false key-check error" || fail "F16: bare-with-worktrees checks worktrees without false key-check error"
+
+# F17 (Finding 9) assertions
+grep -q -- '-L' "$CURL_ARGS_LOG" && grep -q -- '--max-redirs' "$CURL_ARGS_LOG" && grep -q -- '--proto-redir =https' "$CURL_ARGS_LOG" && pass "F17: GitHub visibility curl uses -L, --max-redirs, and --proto-redir =https" || fail "F17: GitHub visibility curl uses -L, --max-redirs, and --proto-redir =https"
+
+# F18 (Finding 10) assertions
+grep -qE '^\| gh-ssh443 \|.*\| GitHub, private or not found \|.*\| GREEN \|$' "$REPORT4" && pass "F18: ssh://git@ssh.github.com:443 accepted as GitHub" || fail "F18: ssh://git@ssh.github.com:443 accepted as GitHub"
+grep -qE '^\| gh-ssh-scp \|.*\| GitHub, private or not found \|.*\| GREEN \|$' "$REPORT4" && pass "F18: git@ssh.github.com: scp style accepted as GitHub" || fail "F18: git@ssh.github.com: scp style accepted as GitHub"
+grep -qE '^\| lookalike-ssh1 \|.*\| not GitHub \|.*\| YELLOW \|$' "$REPORT4" && ! grep -q "repos/acme/la1" "$CURL_LOG" && pass "F18: ssh.github.com.example.org rejected as not GitHub" || fail "F18: ssh.github.com.example.org rejected as not GitHub"
+grep -qE '^\| lookalike-ssh2 \|.*\| not GitHub \|.*\| YELLOW \|$' "$REPORT4" && ! grep -q "repos/acme/la2" "$CURL_LOG" && pass "F18: notssh.github.com rejected as not GitHub" || fail "F18: notssh.github.com rejected as not GitHub"
+
+# --- Scenario 5 (Finding 5): AI folder whose own name contains " | ", plus pipe in project name ---
+H5="$T/home5"; AI5="$H5/AI | Stuff"
+mkdir -p "$H5/Downloads" "$H5/.Trash" "$AI5"
+make_gh_repo "$AI5/a-pipe" "$T/bare-pa.git" "acme/pipe-shared"
+git clone -q "$T/bare-pa.git" "$AI5/pipe | b"
+git -C "$AI5/pipe | b" remote set-url origin "https://github.com/acme/pipe-shared.git"
+make_gh_repo "$AI5/only | pipe" "$T/bare-op.git" "acme/only-pipe"
+OUT5="$T/out5.txt"
+HOME="$H5" /bin/bash "$SCRIPT" "$AI5" </dev/null >"$OUT5" 2>&1
+REPORT5=$(ls "$AI5"/_maintenance/reports/CLEANUP-*.md 2>/dev/null | head -1)
+[ -n "$REPORT5" ] && grep -qE '^\| a-pipe \|.*\| GREEN \|$' "$REPORT5" && pass "F13: AI folder with ' | ' in name handles clone records cleanly" || fail "F13: AI folder with ' | ' in name handles clone records cleanly"
+grep -qF '| only \| pipe |' "$REPORT5" && grep -qE '^\| only \\\| pipe \|.*\| GREEN \|$' "$REPORT5" && pass "F13: pipe in project name is escaped in report table row" || fail "F13: pipe in project name is escaped in report table row"
 
 # The published page must carry the current script
 python3 -I - "$ROOT" <<'EOF' && pass "page is up to date (python3 page/build.py)" || fail "page is up to date (python3 page/build.py)"
