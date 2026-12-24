@@ -164,7 +164,7 @@ footer { font-size: 0.9rem; color: var(--muted); border-top: 1px solid var(--rul
     <div class="sample"><b>1 RED, 2 YELLOW.</b> Next: Ask Claude in this project: "Push my commits to GitHub" (2 min)</div>
     <div class="status">
       <div class="row"><span class="pill red">RED</span><span>Work you could lose, or a secret saved in git. Fix it today.</span></div>
-      <div class="row"><span class="pill yellow">YELLOW</span><span>Worth fixing this week: commits not pushed, a folder with no backup, a public repo to double-check.</span></div>
+      <div class="row"><span class="pill yellow">YELLOW</span><span>Worth fixing this week: commits not pushed, parked stashes, a possible fake key in a test file, a non-GitHub remote, or a folder with no backup.</span></div>
       <div class="row"><span class="pill green">GREEN</span><span>Fine. Nothing to do.</span></div>
       <div class="row"><span class="pill info">INFO</span><span>Just so you know.</span></div>
     </div>
@@ -180,7 +180,7 @@ footer { font-size: 0.9rem; color: var(--muted); border-top: 1px solid var(--rul
     <div class="checks">
       <div class="check"><h3>Free space</h3><p>How much is left, and how much you gained or lost since last week.</p></div>
       <div class="check"><h3>Backups</h3><p>Each project: is it on GitHub, are there commits you haven't pushed or changes you haven't committed?</p></div>
-      <div class="check"><h3>Leaked secrets</h3><p>A committed .env file or private key is RED. A public repo that changed this week gets a reminder to check it.</p></div>
+      <div class="check"><h3>Leaked secrets</h3><p>Scans tracked files (including uncommitted edits) and git history for API keys, private keys, and secret files like .env. Real files are RED (public repos warn that anyone can read it); matches only in test files are YELLOW so you can confirm they are fake.</p></div>
       <div class="check"><h3>What can go</h3><p>Old installers in Downloads, developer caches, packages for projects idle 30+ days, files over 500 MB.</p></div>
       <div class="check"><h3>Leftovers</h3><p>Branches already merged and deleted on GitHub, and old Claude worktrees.</p></div>
     </div>

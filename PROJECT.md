@@ -2,7 +2,7 @@
 
 A shareable weekly Mac check-up for people who use Claude: backups to GitHub, leaked secrets, disk space. Made for a friend with only the Claude desktop app, a Claude Pro account, GitHub and an AI folder. Based on Noah's Sunday health check (`~/.claude/scheduled-tasks/weekly-setup-health-check`).
 
-- **Repo URL:** https://github.com/ndabney562/weekly-cleanup (private)
+- **Repo URL:** https://github.com/ndabney562/weekly-cleanup (public)
 - **Branch:** main; changes go on feature branches
 - **Test command:** `bash tests/test.sh`
 - **Stack:** bash 3.2 (macOS default) using only tools that ship with macOS plus git; Python 3 stdlib to build the page.
