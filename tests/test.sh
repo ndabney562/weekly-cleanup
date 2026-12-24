@@ -26,15 +26,32 @@ done
 printf '%s\n' "$url" >> "${FAKE_CURL_LOG:-/dev/null}"
 printf '%s\n' "$*" >> "${FAKE_CURL_ARGS_LOG:-/dev/null}"
 case "$url" in
-  */repos/acme/pub-clean|*/repos/acme/pub-leak|*/repos/acme/pub-test-key|*/repos/acme/pub-alias-leak|*/repos/acme/pub-origin|*/repos/acme/pub-mirror|*/repos/acme/pub-clone-extra) printf '200' ;;
+  */repos/acme/pub-*) printf '200' ;;
   */repos/acme/rate-limited) printf '403' ;;
   *) printf '404' ;;
 esac
 CURLEOF
 chmod +x "$BIN/curl"
+SSH_LOG="$T/ssh.log"
+cat > "$BIN/ssh" <<'SSHEOF'
+#!/bin/bash
+if [ "${1:-}" != "-G" ] || [ $# -ne 2 ]; then
+  echo "fake ssh only accepts -G <host>" >&2
+  exit 1
+fi
+printf '%s\n' "$2" >> "${FAKE_SSH_LOG:-/dev/null}"
+case "$2" in
+  github-work) printf 'hostname github.com\nuser git\n' ;;
+  github-alt443) printf 'hostname ssh.github.com\nport 443\n' ;;
+  not-gh-alias) printf 'hostname gitlab.example.com\n' ;;
+  *) printf 'hostname %s\n' "$2" ;;
+esac
+SSHEOF
+chmod +x "$BIN/ssh"
 export PATH="$BIN:$PATH"
 export FAKE_CURL_LOG="$CURL_LOG"
 export FAKE_CURL_ARGS_LOG="$CURL_ARGS_LOG"
+export FAKE_SSH_LOG="$SSH_LOG"
 
 H="$T/home"; AI="$H/My AI"
 mkdir -p "$H/Downloads" "$H/.Trash" "$H/Library/Caches/pip" "$AI/notes" "$AI/app" "$AI/merged"
@@ -394,6 +411,7 @@ H4="$T/home4"; AI4="$H4/AI4"
 mkdir -p "$H4/Downloads" "$H4/.Trash" "$AI4"
 : > "$CURL_LOG"
 : > "$CURL_ARGS_LOG"
+: > "$SSH_LOG"
 
 FK_R3_A="sk-""AaBbCc1111111111""DdEeFf22222222"
 FK_R3_B="sk-""GgHhIi3333333333""JjKkLl44444444"
@@ -690,6 +708,34 @@ git -C "$AI4/lookalike-ssh1" remote set-url origin "ssh://git@ssh.github.com.exa
 make_gh_repo "$AI4/lookalike-ssh2" "$T/bare-ls2.git" "acme/la2"
 git -C "$AI4/lookalike-ssh2" remote set-url origin "git@notssh.github.com:acme/la2.git"
 
+# N4 (Review note 4). SSH host aliases resolved via ssh -G (cached, validated)
+make_gh_repo "$AI4/ssh-alias-work" "$T/bare-saw1.git" "acme/ssh-alias-work"
+git -C "$AI4/ssh-alias-work" remote set-url origin "git@github-work:acme/ssh-alias-work.git"
+
+make_gh_repo "$AI4/ssh-alias-work2" "$T/bare-saw2.git" "acme/ssh-alias-work2"
+git -C "$AI4/ssh-alias-work2" remote set-url origin "git@github-work:acme/ssh-alias-work2.git"
+
+make_gh_repo "$AI4/ssh-alias-443" "$T/bare-sa443.git" "acme/ssh-alias-443"
+git -C "$AI4/ssh-alias-443" remote set-url origin "ssh://git@github-alt443/acme/ssh-alias-443.git"
+
+make_gh_repo "$AI4/ssh-alias-nongh" "$T/bare-sangh.git" "acme/ssh-alias-nongh"
+git -C "$AI4/ssh-alias-nongh" remote set-url origin "git@not-gh-alias:acme/ssh-alias-nongh.git"
+
+make_gh_repo "$AI4/ssh-bad-host" "$T/bare-sbh.git" "acme/ssh-bad-host"
+git -C "$AI4/ssh-bad-host" remote set-url origin "git@-evil:acme/ssh-bad-host.git"
+
+# N5 (Review note 5). Non-ASCII path (café/.env) staged and committed
+make_gh_repo "$AI4/cafe-committed" "$T/bare-cc.git" "acme/cafe-committed"
+mkdir -p "$AI4/cafe-committed/café"
+echo "SECRET=1" > "$AI4/cafe-committed/café/.env"
+git -C "$AI4/cafe-committed" add "café/.env" && commit "$AI4/cafe-committed" "add cafe env"
+git -C "$AI4/cafe-committed" update-ref refs/remotes/origin/main "$(git -C "$AI4/cafe-committed" rev-parse HEAD)"
+
+make_gh_repo "$AI4/cafe-staged" "$T/bare-cs.git" "acme/cafe-staged"
+mkdir -p "$AI4/cafe-staged/café"
+echo "SECRET=2" > "$AI4/cafe-staged/café/.env"
+git -C "$AI4/cafe-staged" add "café/.env"
+
 OUT4="$T/out4.txt"
 HOME="$H4" /bin/bash "$SCRIPT" "$AI4" </dev/null >"$OUT4" 2>&1
 REPORT4=$(ls "$AI4"/_maintenance/reports/CLEANUP-*.md 2>/dev/null | head -1)
@@ -790,6 +836,19 @@ grep -qE '^\| gh-ssh-scp \|.*\| GitHub, private or not found \|.*\| GREEN \|$' "
 grep -qE '^\| lookalike-ssh1 \|.*\| not GitHub \|.*\| YELLOW \|$' "$REPORT4" && ! grep -q "repos/acme/la1" "$CURL_LOG" && pass "F18: ssh.github.com.example.org rejected as not GitHub" || fail "F18: ssh.github.com.example.org rejected as not GitHub"
 grep -qE '^\| lookalike-ssh2 \|.*\| not GitHub \|.*\| YELLOW \|$' "$REPORT4" && ! grep -q "repos/acme/la2" "$CURL_LOG" && pass "F18: notssh.github.com rejected as not GitHub" || fail "F18: notssh.github.com rejected as not GitHub"
 
+# N4 (Review note 4) assertions
+grep -qE '^\| ssh-alias-work \|.*\| GitHub, private or not found \|.*\| GREEN \|$' "$REPORT4" && pass "N4: ssh host alias github-work resolved to github.com" || fail "N4: ssh host alias github-work resolved to github.com"
+grep -qE '^\| ssh-alias-work2 \|.*\| GitHub, private or not found \|.*\| GREEN \|$' "$REPORT4" && pass "N4: second repo using github-work also recognized as GitHub" || fail "N4: second repo using github-work also recognized as GitHub"
+GW_SSH_CALLS=$(grep -cxF "github-work" "$SSH_LOG" || true)
+[ "$GW_SSH_CALLS" = 1 ] && pass "N4: ssh -G called once per unique host" || fail "N4: ssh -G called once per unique host (got $GW_SSH_CALLS)"
+grep -qE '^\| ssh-alias-443 \|.*\| GitHub, private or not found \|.*\| GREEN \|$' "$REPORT4" && pass "N4: ssh:// alias resolving to ssh.github.com recognized as GitHub" || fail "N4: ssh:// alias resolving to ssh.github.com recognized as GitHub"
+grep -qE '^\| ssh-alias-nongh \|.*\| not GitHub \|.*\| YELLOW \|$' "$REPORT4" && pass "N4: ssh alias resolving to non-GitHub stays not GitHub" || fail "N4: ssh alias resolving to non-GitHub stays not GitHub"
+grep -qE '^\| ssh-bad-host \|.*\| not GitHub \|.*\| YELLOW \|$' "$REPORT4" && ! grep -qF -- "-evil" "$SSH_LOG" && pass "N4: host starting with dash never passed to ssh" || fail "N4: host starting with dash never passed to ssh"
+
+# N5 (Review note 5) assertions
+grep -qE '^\| cafe-committed \|.*\| RED \|$' "$REPORT4" && has "$REPORT4" "cafe-committed: secret file(s) saved in git: café/.env" "N5: committed café/.env reported as tracked secret file" || fail "N5: committed café/.env reported as tracked secret file"
+grep -qE '^\| cafe-staged \|.*\| RED \|$' "$REPORT4" && has "$REPORT4" "cafe-staged: secret file(s) saved in git: café/.env" "N5: staged café/.env reported as tracked secret file" || fail "N5: staged café/.env reported as tracked secret file"
+
 # --- Scenario 5 (Finding 5): AI folder whose own name contains " | ", plus pipe in project name ---
 H5="$T/home5"; AI5="$H5/AI | Stuff"
 mkdir -p "$H5/Downloads" "$H5/.Trash" "$AI5"
@@ -802,6 +861,257 @@ HOME="$H5" /bin/bash "$SCRIPT" "$AI5" </dev/null >"$OUT5" 2>&1
 REPORT5=$(ls "$AI5"/_maintenance/reports/CLEANUP-*.md 2>/dev/null | head -1)
 [ -n "$REPORT5" ] && grep -qE '^\| a-pipe \|.*\| GREEN \|$' "$REPORT5" && pass "F13: AI folder with ' | ' in name handles clone records cleanly" || fail "F13: AI folder with ' | ' in name handles clone records cleanly"
 grep -qF '| only \| pipe |' "$REPORT5" && grep -qE '^\| only \\\| pipe \|.*\| GREEN \|$' "$REPORT5" && pass "F13: pipe in project name is escaped in report table row" || fail "F13: pipe in project name is escaped in report table row"
+
+# --- Scenario 6 (Review notes 1, 2, 3): Symlinked AI folder, public-repo push state & Next priority, sibling linked worktree ---
+H6="$T/home6"; AI6_REAL="$T/ai6-real"; AI6="$H6/AI-Link"
+mkdir -p "$H6/Downloads" "$H6/.Trash" "$AI6_REAL"
+ln -s "$AI6_REAL" "$AI6"
+
+FK_N2_U="sk-""UnpushedPub1111111""AaBbCcDdEeFf11"
+FK_N2_S="ghp_""StashedPubKey123456""7890abcdef1234567"
+FK_N2_P="AIza""SyPushedPubKey""-HjGw7ISLn_3namBGewQe"
+
+# N1 + N3: main repo myapp with sibling linked worktree feature-x inside symlinked AI folder
+make_gh_repo "$AI6_REAL/myapp" "$T/bare-n3.git" "acme/n3-myapp"
+git -C "$AI6_REAL/myapp" worktree add -q -b feat-x "$AI6_REAL/feature-x"
+
+# N2a: public repo with a key ONLY in an uncommitted edit (named a-pub-uncommitted to sort before z-pub-pushed)
+make_gh_repo "$AI6_REAL/a-pub-uncommitted" "$T/bare-n2u.git" "acme/pub-uncommitted"
+printf 'TOKEN = ""\n' > "$AI6_REAL/a-pub-uncommitted/app.py"
+git -C "$AI6_REAL/a-pub-uncommitted" add app.py && commit "$AI6_REAL/a-pub-uncommitted" "init clean"
+git -C "$AI6_REAL/a-pub-uncommitted" update-ref refs/remotes/origin/main "$(git -C "$AI6_REAL/a-pub-uncommitted" rev-parse HEAD)"
+printf 'TOKEN = "%s"\n' "$FK_N2_U" > "$AI6_REAL/a-pub-uncommitted/app.py"
+
+# N2b: public repo with a key ONLY in a stash
+make_gh_repo "$AI6_REAL/pub-stash" "$T/bare-n2s.git" "acme/pub-stash"
+printf 'GH = ""\n' > "$AI6_REAL/pub-stash/secret.py"
+git -C "$AI6_REAL/pub-stash" add secret.py && commit "$AI6_REAL/pub-stash" "init clean"
+git -C "$AI6_REAL/pub-stash" update-ref refs/remotes/origin/main "$(git -C "$AI6_REAL/pub-stash" rev-parse HEAD)"
+printf 'GH = "%s"\n' "$FK_N2_S" > "$AI6_REAL/pub-stash/secret.py"
+git -C "$AI6_REAL/pub-stash" -c user.name=t -c user.email=t@t.invalid stash push -q -m "key-in-stash"
+
+# N2c: public repo with a pushed key
+make_gh_repo "$AI6_REAL/z-pub-pushed" "$T/bare-n2p.git" "acme/pub-pushed"
+printf 'G = "%s"\n' "$FK_N2_P" > "$AI6_REAL/z-pub-pushed/keys.py"
+git -C "$AI6_REAL/z-pub-pushed" add keys.py && commit "$AI6_REAL/z-pub-pushed" "push key"
+git -C "$AI6_REAL/z-pub-pushed" update-ref refs/remotes/origin/main "$(git -C "$AI6_REAL/z-pub-pushed" rev-parse HEAD)"
+
+# E1: key pushed on a branch whose remote ref is later pruned -> maybe, not local
+FK_E_PRUNED="sk-""PrunedBranch111111""AaBbCcDdEeFf11"
+FK_E_TAG="ghp_""TagOnlyKey12345678""90abcdef12345678"
+FK_E_MOVED="AIza""SyMovedPubKey1""-HjGw7ISLn_3namBGewQe"
+FK_E_EDITED="sk-""EditedLineKey11111""XxYyZz22222222"
+FK_E_STASHU="AKIA""PUBSTASHUNTRK1""23"
+FK_E_NORREF="sk-""NoRemoteRefs111111""QqWwEeRrTtYy11"
+FK_E_STDEL="sk-""StashDelBr11111111""AaBbCcDdEeFf11"
+FK_E_RESET="ghp_""ResetRewriteKey1234""567890abcdef12345"
+
+make_gh_repo "$AI6_REAL/pub-pruned-key" "$T/bare-epk.git" "acme/pub-pruned-key"
+git -C "$AI6_REAL/pub-pruned-key" checkout -q -b old-feat
+printf 'K = "%s"\n' "$FK_E_PRUNED" > "$AI6_REAL/pub-pruned-key/leaked.py"
+git -C "$AI6_REAL/pub-pruned-key" add leaked.py && commit "$AI6_REAL/pub-pruned-key" "key on pruned branch"
+git -C "$AI6_REAL/pub-pruned-key" push -q "$T/bare-epk.git" HEAD:refs/heads/old-feat 2>/dev/null
+git -C "$AI6_REAL/pub-pruned-key" push -q "$T/bare-epk.git" --delete old-feat 2>/dev/null
+git -C "$AI6_REAL/pub-pruned-key" checkout -q -
+
+# E2: commit reachable only from a tag -> maybe
+make_gh_repo "$AI6_REAL/pub-tag-only" "$T/bare-eto.git" "acme/pub-tag-only"
+git -C "$AI6_REAL/pub-tag-only" checkout -q -b tmp-tag
+printf 'GH = "%s"\n' "$FK_E_TAG" > "$AI6_REAL/pub-tag-only/tag_secret.py"
+git -C "$AI6_REAL/pub-tag-only" add tag_secret.py && commit "$AI6_REAL/pub-tag-only" "tag secret"
+git -C "$AI6_REAL/pub-tag-only" tag v0.1-leak
+git -C "$AI6_REAL/pub-tag-only" checkout -q -
+git -C "$AI6_REAL/pub-tag-only" branch -q -D tmp-tag
+
+# E3: renamed variable and moved file around an already pushed key -> pub
+make_gh_repo "$AI6_REAL/pub-moved-key" "$T/bare-emk.git" "acme/pub-moved-key"
+printf 'OLD_VAR = "%s"\n' "$FK_E_MOVED" > "$AI6_REAL/pub-moved-key/old.py"
+git -C "$AI6_REAL/pub-moved-key" add old.py && commit "$AI6_REAL/pub-moved-key" "push old"
+git -C "$AI6_REAL/pub-moved-key" update-ref refs/remotes/origin/main "$(git -C "$AI6_REAL/pub-moved-key" rev-parse HEAD)"
+git -C "$AI6_REAL/pub-moved-key" rm -q old.py
+printf 'NEW_VAR = "%s"\n' "$FK_E_MOVED" > "$AI6_REAL/pub-moved-key/new.py"
+git -C "$AI6_REAL/pub-moved-key" add new.py
+
+# E4: pushed key whose line is edited in an unpushed commit -> listed once, pub
+make_gh_repo "$AI6_REAL/pub-edited-line" "$T/bare-eel.git" "acme/pub-edited-line"
+printf 'KEY = "%s" # v1\n' "$FK_E_EDITED" > "$AI6_REAL/pub-edited-line/app.py"
+git -C "$AI6_REAL/pub-edited-line" add app.py && commit "$AI6_REAL/pub-edited-line" "push key v1"
+git -C "$AI6_REAL/pub-edited-line" update-ref refs/remotes/origin/main "$(git -C "$AI6_REAL/pub-edited-line" rev-parse HEAD)"
+printf 'KEY = "%s" # v2\n' "$FK_E_EDITED" > "$AI6_REAL/pub-edited-line/app.py"
+git -C "$AI6_REAL/pub-edited-line" add app.py && commit "$AI6_REAL/pub-edited-line" "edit line v2"
+
+# E5: key only in a stash -u (untracked parent) -> maybe
+make_gh_repo "$AI6_REAL/pub-stash-u" "$T/bare-esu.git" "acme/pub-stash-u"
+printf 'AWS = "%s"\n' "$FK_E_STASHU" > "$AI6_REAL/pub-stash-u/untracked.py"
+git -C "$AI6_REAL/pub-stash-u" -c user.name=t -c user.email=t@t.invalid stash push -q -u -m "untracked-pub-stash"
+
+# E6: pushed .env -> pub
+make_gh_repo "$AI6_REAL/pub-env-pushed" "$T/bare-eep.git" "acme/pub-env-pushed"
+echo "SECRET=1" > "$AI6_REAL/pub-env-pushed/.env"
+git -C "$AI6_REAL/pub-env-pushed" add .env && commit "$AI6_REAL/pub-env-pushed" "push env"
+git -C "$AI6_REAL/pub-env-pushed" update-ref refs/remotes/origin/main "$(git -C "$AI6_REAL/pub-env-pushed" rev-parse HEAD)"
+
+# E7: staged-only .env -> maybe
+make_gh_repo "$AI6_REAL/pub-env-staged" "$T/bare-ees.git" "acme/pub-env-staged"
+echo "SECRET=2" > "$AI6_REAL/pub-env-staged/.env"
+git -C "$AI6_REAL/pub-env-staged" add .env
+
+# E8: .env pushed then removed then tracked again -> pub
+make_gh_repo "$AI6_REAL/pub-env-readded" "$T/bare-eer.git" "acme/pub-env-readded"
+echo "SECRET=3" > "$AI6_REAL/pub-env-readded/.env"
+git -C "$AI6_REAL/pub-env-readded" add .env && commit "$AI6_REAL/pub-env-readded" "push env"
+git -C "$AI6_REAL/pub-env-readded" rm -q .env && commit "$AI6_REAL/pub-env-readded" "rm env"
+git -C "$AI6_REAL/pub-env-readded" update-ref refs/remotes/origin/main "$(git -C "$AI6_REAL/pub-env-readded" rev-parse HEAD)"
+echo "SECRET=4" > "$AI6_REAL/pub-env-readded/.env"
+git -C "$AI6_REAL/pub-env-readded" add .env
+
+# E9: public repo with no remote-tracking refs -> maybe
+mkdir -p "$AI6_REAL/pub-no-rrefs"
+git -C "$AI6_REAL/pub-no-rrefs" init -q
+echo "hi" > "$AI6_REAL/pub-no-rrefs/README.md"
+git -C "$AI6_REAL/pub-no-rrefs" add README.md && commit "$AI6_REAL/pub-no-rrefs" "init"
+git -C "$AI6_REAL/pub-no-rrefs" remote add origin "https://github.com/acme/pub-no-rrefs.git"
+printf 'K = "%s"\n' "$FK_E_NORREF" > "$AI6_REAL/pub-no-rrefs/README.md"
+
+# E10: two bare-repo worktrees outside AI folder with different names, plus two with colliding names
+mkdir -p "$T/ext-bare" "$T/dup1" "$T/dup2"
+make_gh_repo "$T/src-alpha" "$T/ext-bare/alpha.git" "acme/alpha-bare"
+git -C "$T/ext-bare/alpha.git" worktree add -q -b wt-a "$AI6_REAL/_worktrees/wt-alpha" main
+make_gh_repo "$T/src-beta" "$T/ext-bare/beta.git" "acme/beta-bare"
+git -C "$T/ext-bare/beta.git" worktree add -q -b wt-b "$AI6_REAL/_worktrees/wt-beta" main
+
+make_gh_repo "$T/src-same1" "$T/dup1/same.git" "acme/same-bare-1"
+git -C "$T/dup1/same.git" worktree add -q -b wt-s1 "$AI6_REAL/_worktrees/dup-a" main
+make_gh_repo "$T/src-same2" "$T/dup2/same.git" "acme/same-bare-2"
+git -C "$T/dup2/same.git" worktree add -q -b wt-s2 "$AI6_REAL/_worktrees/dup-b" main
+
+# E13: one private key pushed, a different one only in an uncommitted edit; and a repo whose only private key is uncommitted
+for r in pub-pk-two pub-pk-new; do
+  make_gh_repo "$AI6_REAL/$r" "$T/bare-e13-$r.git" "acme/$r"
+  printf 'notes\n' > "$AI6_REAL/$r/new.txt"
+  git -C "$AI6_REAL/$r" add new.txt
+  [ "$r" = pub-pk-two ] && printf '%s\nold\n%s\n' "$FK_PK_HDR" "$FK_PK_FTR" > "$AI6_REAL/$r/old.txt" && git -C "$AI6_REAL/$r" add old.txt
+  commit "$AI6_REAL/$r" "init"
+  git -C "$AI6_REAL/$r" update-ref refs/remotes/origin/main "$(git -C "$AI6_REAL/$r" rev-parse HEAD)"
+  printf '%s\nnew\n%s\n' "$FK_PK_HDR" "$FK_PK_FTR" > "$AI6_REAL/$r/new.txt"
+done
+
+# E14: unborn HEAD + public remote + refs/remotes/origin/main holding pushed .env + staged .env -> pub
+make_gh_repo "$T/src-unborn" "$T/bare-unborn.git" "acme/pub-unborn-env"
+echo "SECRET=unborn" > "$T/src-unborn/.env"
+git -C "$T/src-unborn" add .env && commit "$T/src-unborn" "push env"
+git -C "$T/src-unborn" push -q "$T/bare-unborn.git" HEAD:refs/heads/main 2>/dev/null
+mkdir -p "$AI6_REAL/pub-unborn-env"
+git -C "$AI6_REAL/pub-unborn-env" init -q
+git -C "$AI6_REAL/pub-unborn-env" remote add origin "$T/bare-unborn.git"
+git -C "$AI6_REAL/pub-unborn-env" fetch -q origin
+git -C "$AI6_REAL/pub-unborn-env" remote set-url origin "https://github.com/acme/pub-unborn-env.git"
+echo "SECRET=unborn" > "$AI6_REAL/pub-unborn-env/.env"
+git -C "$AI6_REAL/pub-unborn-env" add .env
+
+# E15: key pushed on a branch, stash on top, then branch and its remote ref deleted -> maybe
+make_gh_repo "$AI6_REAL/pub-stash-delbr" "$T/bare-esdb.git" "acme/pub-stash-delbr"
+git -C "$AI6_REAL/pub-stash-delbr" checkout -q -b feat-stash
+printf 'K = "%s"\n' "$FK_E_STDEL" > "$AI6_REAL/pub-stash-delbr/s.py"
+git -C "$AI6_REAL/pub-stash-delbr" add s.py && commit "$AI6_REAL/pub-stash-delbr" "push key on branch"
+git -C "$AI6_REAL/pub-stash-delbr" push -q "$T/bare-esdb.git" HEAD:refs/heads/feat-stash 2>/dev/null
+git -C "$AI6_REAL/pub-stash-delbr" update-ref refs/remotes/origin/feat-stash "$(git -C "$AI6_REAL/pub-stash-delbr" rev-parse HEAD)"
+echo "wip" >> "$AI6_REAL/pub-stash-delbr/README.md"
+git -C "$AI6_REAL/pub-stash-delbr" -c user.name=t -c user.email=t@t.invalid stash push -q -m "on top of pushed key"
+git -C "$AI6_REAL/pub-stash-delbr" checkout -q -
+git -C "$AI6_REAL/pub-stash-delbr" branch -q -D feat-stash
+git -C "$AI6_REAL/pub-stash-delbr" update-ref -d refs/remotes/origin/feat-stash
+
+# E16: key pushed, then git reset --soft and remote ref rewritten so key is only in working file -> maybe
+make_gh_repo "$AI6_REAL/pub-reset-rewritten" "$T/bare-errw.git" "acme/pub-reset-rewritten"
+ERRW_BASE=$(git -C "$AI6_REAL/pub-reset-rewritten" rev-parse HEAD)
+printf 'TOKEN = "%s"\n' "$FK_E_RESET" > "$AI6_REAL/pub-reset-rewritten/app.py"
+git -C "$AI6_REAL/pub-reset-rewritten" add app.py && commit "$AI6_REAL/pub-reset-rewritten" "push key"
+git -C "$AI6_REAL/pub-reset-rewritten" update-ref refs/remotes/origin/main "$(git -C "$AI6_REAL/pub-reset-rewritten" rev-parse HEAD)"
+git -C "$AI6_REAL/pub-reset-rewritten" reset --soft "$ERRW_BASE"
+git -C "$AI6_REAL/pub-reset-rewritten" update-ref refs/remotes/origin/main "$ERRW_BASE"
+
+# E11: 1,500 remote-tracking refs + several test-file keys
+make_gh_repo "$AI6_REAL/pub-many-refs" "$T/bare-emr.git" "acme/pub-many-refs"
+mkdir -p "$AI6_REAL/pub-many-refs/tests"
+for n in 1 2 3 4 5; do
+  printf 'FAKE = "%s%s"\n' "$FK_OAI" "$n" > "$AI6_REAL/pub-many-refs/tests/test_$n.py"
+done
+git -C "$AI6_REAL/pub-many-refs" add . && commit "$AI6_REAL/pub-many-refs" "add test keys"
+MR_HEAD=$(git -C "$AI6_REAL/pub-many-refs" rev-parse HEAD)
+{
+  printf 'update refs/remotes/origin/main %s\n' "$MR_HEAD"
+  i=1
+  while [ "$i" -le 1500 ]; do
+    printf 'create refs/remotes/origin/br-%04d %s\n' "$i" "$MR_HEAD"
+    i=$((i + 1))
+  done
+} | git -C "$AI6_REAL/pub-many-refs" update-ref --stdin
+
+OUT6="$T/out6.txt"
+S6_START=$(date +%s)
+HOME="$H6" /bin/bash "$SCRIPT" "$AI6" </dev/null >"$OUT6" 2>&1
+S6_ELAPSED=$(( $(date +%s) - S6_START ))
+REPORT6=$(ls "$AI6"/_maintenance/reports/CLEANUP-*.md 2>/dev/null | head -1)
+[ -n "$REPORT6" ] && pass "scenario 6 report written" || { fail "scenario 6 report written"; cat "$OUT6"; exit 1; }
+
+# N1 assertions: symlinked AI folder discovers projects and keeps relative display paths
+grep -qE '^\| myapp \|.*\| GREEN \|$' "$REPORT6" && pass "N1: symlinked AI folder discovers git project with relative path" || fail "N1: symlinked AI folder discovers git project with relative path"
+
+# N3 assertions: sibling linked worktree merges into one row named myapp
+N3_ROWS=$(grep -cE '^\| (myapp|feature-x) \|' "$REPORT6" || true)
+[ "$N3_ROWS" = 1 ] && grep -qE '^\| myapp \|' "$REPORT6" && ! grep -qE '^\| feature-x \|' "$REPORT6" && pass "N3: main repo myapp with sibling linked worktree feature-x makes one row named myapp" || fail "N3: main repo myapp with sibling linked worktree feature-x makes one row named myapp (rows=$N3_ROWS)"
+
+# N2 assertions: two-state public wording (pub=110, maybe=112); never "not pushed yet"; Next picks pub over maybe
+MAYBE_MSG=" (public repo — may already have been pushed: treat it as exposed, and do not push it)"
+grep -qF "not pushed yet" "$REPORT6" && fail "N2: 'not pushed yet' appears nowhere in report" || pass "N2: 'not pushed yet' appears nowhere in report"
+grep -qE '^\| a-pub-uncommitted \|.*\| GitHub, PUBLIC \|.*\| RED \|$' "$REPORT6" && grep -qF "$MAYBE_MSG" <(grep "a-pub-uncommitted:" "$REPORT6") && ! grep -qi "a-pub-uncommitted:.*anyone can read it" "$REPORT6" && pass "N2: public repo uncommitted key is maybe (not anyone can read it)" || fail "N2: public repo uncommitted key is maybe (not anyone can read it)"
+grep -qF "Remove the key from the file and replace (rotate) it (10 min)" <(grep "a-pub-uncommitted:" "$REPORT6") && ! grep -qF "if it was ever committed or shared" <(grep "a-pub-uncommitted:" "$REPORT6") && pass "N2: public current-file key says to rotate unconditionally" || fail "N2: public current-file key says to rotate unconditionally"
+grep -qF "Remove the key from the file and replace (rotate) it if it was ever committed or shared (10 min)" <(grep "uncommitted-key:" "$REPORT2") && pass "N2: private current-file key keeps conditional rotate wording" || fail "N2: private current-file key keeps conditional rotate wording"
+grep -qE '^\| pub-stash \|.*\| GitHub, PUBLIC \|.*\| RED \|$' "$REPORT6" && grep -qF "$MAYBE_MSG" <(grep "pub-stash:" "$REPORT6") && ! grep -qi "pub-stash:.*anyone can read it" "$REPORT6" && pass "N2: public repo stashed key is maybe (not anyone can read it)" || fail "N2: public repo stashed key is maybe (not anyone can read it)"
+grep -qE '^\| z-pub-pushed \|.*\| GitHub, PUBLIC \|.*\| RED \|$' "$REPORT6" && grep -qi "z-pub-pushed:.*anyone can read it" "$REPORT6" && pass "N2: public repo pushed key says anyone can read it" || fail "N2: public repo pushed key says anyone can read it"
+grep -qE '^\*\*.*Next:.*(z-pub-pushed|pub-moved-key|pub-edited-line|pub-env-pushed|pub-env-readded|pub-pk-two|pub-unborn-env)' "$REPORT6" && ! grep -qE '^\*\*.*Next:.*a-pub-uncommitted' "$REPORT6" && pass "N2: Next picks priority-110 pub exposure over priority-112 maybe (a-pub-uncommitted)" || fail "N2: Next picks priority-110 pub exposure over priority-112 maybe (a-pub-uncommitted)"
+
+# E assertions: two-state public exposure, dedup, tracked+history secret file, bare worktree names, 1500 refs, no sha256
+has "$REPORT6" "pub-pruned-key: possible key in git history: leaked.py" "E1: pruned-branch key reported"
+grep -qF "pub-pruned-key:" "$REPORT6" && grep -qF "$MAYBE_MSG" <(grep "pub-pruned-key:" "$REPORT6") && ! grep -qF "not pushed yet" "$REPORT6" && pass "E1: key on pruned remote branch is maybe" || fail "E1: key on pruned remote branch is maybe"
+
+grep -qF "pub-tag-only:" "$REPORT6" && grep -qF "$MAYBE_MSG" <(grep "pub-tag-only:" "$REPORT6") && ! grep -qF "not pushed yet" "$REPORT6" && pass "E2: key reachable only from tag is maybe" || fail "E2: key reachable only from tag is maybe"
+
+grep -q "pub-moved-key: possible key in file: new\.py:1.* (public repo — anyone can read it)" "$REPORT6" && ! grep -qF "not pushed yet" "$REPORT6" && ! grep -qF "may already have been pushed" <(grep "pub-moved-key:" "$REPORT6") && pass "E3: renamed variable and moved file around pushed key is pub" || fail "E3: renamed variable and moved file around pushed key is pub"
+
+PEL_HIST=$(grep -c "pub-edited-line: possible key in git history:" "$REPORT6" || true)
+PEL_ITEMS=$(grep "pub-edited-line: possible key in git history:" "$REPORT6" | grep -o "app\.py (" | wc -l | tr -d ' ')
+[ "$PEL_HIST" = 1 ] && [ "$PEL_ITEMS" = 1 ] && grep -qF " (public repo — anyone can read it)" <(grep "pub-edited-line: possible key in git history:" "$REPORT6") && ! grep -qF "not pushed yet" "$REPORT6" && ! grep -qF "may already have been pushed" <(grep "pub-edited-line:" "$REPORT6") && pass "E4: pushed key edited in unpushed commit listed once as pub" || fail "E4: pushed key edited in unpushed commit listed once as pub (lines=$PEL_HIST items=$PEL_ITEMS)"
+
+grep -qF "$MAYBE_MSG" <(grep "pub-stash-u:" "$REPORT6") && ! grep -qF "not pushed yet" "$REPORT6" && pass "E5: key only in stash -u (untracked parent) is maybe" || fail "E5: key only in stash -u (untracked parent) is maybe"
+
+grep -qF "pub-env-pushed: secret file(s) saved in git: .env (public repo — anyone can read it)" "$REPORT6" && pass "E6: pushed .env is pub" || fail "E6: pushed .env is pub"
+
+grep -qF "pub-env-staged: secret file(s) saved in git: .env$MAYBE_MSG" "$REPORT6" && ! grep -qF "not pushed yet" "$REPORT6" && pass "E7: staged-only .env is maybe" || fail "E7: staged-only .env is maybe"
+
+grep -qF "pub-env-readded: secret file(s) saved in git: .env (public repo — anyone can read it)" "$REPORT6" && ! grep -qF "not pushed yet" "$REPORT6" && ! grep -qF "secret file(s) in git history" <(grep "pub-env-readded:" "$REPORT6") && pass "E8: .env pushed then removed then tracked again is pub" || fail "E8: .env pushed then removed then tracked again is pub"
+
+grep -qF "$MAYBE_MSG" <(grep "pub-no-rrefs:" "$REPORT6") && ! grep -qF "not pushed yet" "$REPORT6" && pass "E9: public repo with no remote-tracking refs is maybe" || fail "E9: public repo with no remote-tracking refs is maybe"
+
+grep -qE '^\| alpha \(worktree\) \|' "$REPORT6" && grep -qE '^\| beta \(worktree\) \|' "$REPORT6" && ! grep -qF "ext-bare (worktree)" "$REPORT6" && pass "E10a: two bare-repo worktrees use their own names without .git" || fail "E10a: two bare-repo worktrees use their own names without .git"
+grep -qE '^\| _worktrees/dup-a \|' "$REPORT6" && grep -qE '^\| _worktrees/dup-b \|' "$REPORT6" && ! grep -qF "same (worktree)" "$REPORT6" && pass "E10b: colliding project names fall back to path relative to AI folder" || fail "E10b: colliding project names fall back to path relative to AI folder"
+
+grep "pub-pk-two:.*new.txt:1 (private key)" "$REPORT6" | grep -qF "$MAYBE_MSG" && grep "pub-pk-two:.*old.txt:1 (private key)" "$REPORT6" | grep -q "anyone can read it" && pass "E13: a new private key is not called public because another one was pushed" || fail "E13: a new private key is not called public because another one was pushed"
+grep "pub-pk-new:.*new.txt:1 (private key)" "$REPORT6" | grep -qF "$MAYBE_MSG" && ! grep -qF "not pushed yet" "$REPORT6" && pass "E13: the only private key, uncommitted, is maybe" || fail "E13: the only private key, uncommitted, is maybe"
+grep -qF "pub-unborn-env: secret file(s) saved in git: .env (public repo — anyone can read it)" "$REPORT6" && pass "E14: unborn HEAD with remote-tracking ref holding pushed .env says anyone can read it" || fail "E14: unborn HEAD with remote-tracking ref holding pushed .env says anyone can read it"
+grep -q "pub-stash-delbr: possible key in git history:.*s\.py" "$REPORT6" && grep -qF "$MAYBE_MSG" <(grep "pub-stash-delbr:" "$REPORT6") && ! grep -qF "not pushed yet" "$REPORT6" && pass "E15: pushed branch + stash on top + branch and remote ref deleted is maybe" || fail "E15: pushed branch + stash on top + branch and remote ref deleted is maybe"
+grep -q "pub-reset-rewritten: possible key in file: app\.py:1" "$REPORT6" && grep -qF "$MAYBE_MSG" <(grep "pub-reset-rewritten:" "$REPORT6") && grep -qF "Remove the key from the file and replace (rotate) it (10 min)" <(grep "pub-reset-rewritten:" "$REPORT6") && ! grep -qF "not pushed yet" "$REPORT6" && pass "E16: pushed key reset --soft and remote ref rewritten is maybe" || fail "E16: pushed key reset --soft and remote ref rewritten is maybe"
+grep -qE '^\| pub-many-refs \|.*\| GitHub, PUBLIC \|.*\| YELLOW \|$' "$REPORT6" && grep -qF " (public repo — anyone can read it)" <(grep "pub-many-refs:" "$REPORT6") && [ "$S6_ELAPSED" -lt 30 ] && pass "E11: 1,500 remote-tracking refs + test keys finished quickly (${S6_ELAPSED}s)" || fail "E11: 1,500 remote-tracking refs + test keys finished quickly (${S6_ELAPSED}s)"
+
+LEAKED6=0
+for fk in "$FK_N2_U" "$FK_N2_S" "$FK_N2_P" "$FK_E_PRUNED" "$FK_E_TAG" "$FK_E_MOVED" "$FK_E_EDITED" "$FK_E_STASHU" "$FK_E_NORREF" "$FK_E_STDEL" "$FK_E_RESET"; do
+  if grep -qF "$fk" "$REPORT6" "$OUT6" 2>/dev/null; then LEAKED6=1; fi
+  fkh=$(printf '%s' "$fk" | shasum -a 256 | awk '{print $1}')
+  if grep -qF "$fkh" "$REPORT6" "$OUT6" 2>/dev/null; then LEAKED6=1; fi
+done
+if grep -qE '[0-9a-f]{64}' "$REPORT6" "$OUT6" 2>/dev/null; then LEAKED6=1; fi
+[ "$LEAKED6" = 0 ] && pass "N2/E12: no key value or sha256 hash appears in scenario 6 report or output" || fail "N2/E12: no key value or sha256 hash appears in scenario 6 report or output"
 
 # The published page must carry the current script
 python3 -I - "$ROOT" <<'EOF' && pass "page is up to date (python3 page/build.py)" || fail "page is up to date (python3 page/build.py)"
