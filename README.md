@@ -86,7 +86,7 @@ Reports are saved in `_maintenance/reports/`. The first line is the verdict and 
 | Status | Means | Typical fix |
 |---|---|---|
 | RED | Work you could lose, or a key/secret in files or git history | Do it today. The report says exactly what to ask Claude (and to rotate keys found in history). |
-| YELLOW | Worth fixing this week | Unpushed commits, parked stashes, a non-GitHub remote, a folder with no backup, or an unfinished key scan |
+| YELLOW | Worth fixing this week | Unpushed commits, parked stashes, a possible fake key in a test file, a non-GitHub remote, a folder with no backup, or an unfinished check |
 | GREEN | Fine | Nothing |
 | INFO | Just so you know | Nothing |
 

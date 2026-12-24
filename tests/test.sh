@@ -24,7 +24,7 @@ for a in "$@"; do
 done
 printf '%s\n' "$url" >> "${FAKE_CURL_LOG:-/dev/null}"
 case "$url" in
-  */repos/acme/pub-clean|*/repos/acme/pub-leak) printf '200' ;;
+  */repos/acme/pub-clean|*/repos/acme/pub-leak|*/repos/acme/pub-test-key) printf '200' ;;
   */repos/acme/rate-limited) printf '403' ;;
   *) printf '404' ;;
 esac
@@ -86,7 +86,7 @@ mkdir -p "$H2/Downloads" "$H2/.Trash" "$AI2"
 # Build fake keys at run time from pieces so no key-shaped string exists in this repo
 FK_OAI="sk-""AbCdEf1234567890""GhIjKlMnOpQrSt"
 FK_GH="ghp_""1234567890abcdef""1234567890abcdef1234"
-FK_AWS="AKIA""IOSFODNN7EXAM""PLE1"
+FK_AWS="AKIA""IOSFODNN7EXAM""PLE"
 FK_PUB="AIza""SyDaGmWKa4JsXZ""-HjGw7ISLn_3namBGewQe"
 FK_UNCOMMITTED="sk-ant-""api03-1234567890""abcdefghij1234567890"
 
@@ -182,6 +182,82 @@ git -C "$AI2/pub-leak" update-ref refs/remotes/origin/main "$(git -C "$AI2/pub-l
 # 4c. 403 reply -> "GitHub, couldn't check", stays GREEN (not YELLOW), one note
 make_gh_repo "$AI2/rate-limited" "$T/bare-rl.git" "acme/rate-limited"
 
+# --- Round 2 fixtures ---
+# R2-2. diff.noprefix=true + empty .env in history -> still caught in single-pass history scan
+make_gh_repo "$AI2/noprefix-hist" "$T/bare-np.git" "acme/noprefix-hist"
+git -C "$AI2/noprefix-hist" config diff.noprefix true
+: > "$AI2/noprefix-hist/.env"
+printf 'AWS = "%s"\n' "$FK_AWS" > "$AI2/noprefix-hist/creds.txt"
+git -C "$AI2/noprefix-hist" add .env creds.txt && commit "$AI2/noprefix-hist" "add empty env and aws key"
+git -C "$AI2/noprefix-hist" rm -q .env creds.txt && commit "$AI2/noprefix-hist" "remove both"
+git -C "$AI2/noprefix-hist" update-ref refs/remotes/origin/main "$(git -C "$AI2/noprefix-hist" rev-parse HEAD)"
+
+# R2-3. Worktree dedup: 4 folders share app.py key and .env; only wt-d2 has extra key and extra.pem
+make_gh_repo "$AI2/wt-dedup" "$T/bare-wtd.git" "acme/wt-dedup"
+echo "SECRET=1" > "$AI2/wt-dedup/.env"
+printf 'API_KEY = "%s"\n' "$FK_OAI" > "$AI2/wt-dedup/app.py"
+echo "placeholder" > "$AI2/wt-dedup/only_d2.py"
+git -C "$AI2/wt-dedup" add . && commit "$AI2/wt-dedup" "add shared key and env"
+git -C "$AI2/wt-dedup" update-ref refs/remotes/origin/main "$(git -C "$AI2/wt-dedup" rev-parse HEAD)"
+git -C "$AI2/wt-dedup" worktree add -q -b d1 "$AI2/_worktrees/wt-d1"
+git -C "$AI2/wt-dedup" worktree add -q -b d2 "$AI2/_worktrees/wt-d2"
+git -C "$AI2/wt-dedup" worktree add -q -b d3 "$AI2/_worktrees/wt-d3"
+printf 'API_KEY = "%s"\n' "$FK_GH" > "$AI2/_worktrees/wt-d2/only_d2.py"
+echo "cert" > "$AI2/_worktrees/wt-d2/extra.pem"
+git -C "$AI2/_worktrees/wt-d2" add extra.pem
+
+# R2-4a. Key only in test file (current) -> YELLOW, not RED
+make_gh_repo "$AI2/test-key-only" "$T/bare-tko.git" "acme/test-key-only"
+mkdir -p "$AI2/test-key-only/tests"
+printf 'FAKE = "%s"\n' "$FK_OAI" > "$AI2/test-key-only/tests/test_auth.py"
+git -C "$AI2/test-key-only" add . && commit "$AI2/test-key-only" "add test key"
+git -C "$AI2/test-key-only" update-ref refs/remotes/origin/main "$(git -C "$AI2/test-key-only" rev-parse HEAD)"
+
+# R2-4b. Key only in test file (history) -> YELLOW, not RED
+make_gh_repo "$AI2/test-key-hist" "$T/bare-tkh.git" "acme/test-key-hist"
+mkdir -p "$AI2/test-key-hist/spec"
+printf 'FAKE = "%s"\n' "$FK_GH" > "$AI2/test-key-hist/spec/token.spec.js"
+git -C "$AI2/test-key-hist" add . && commit "$AI2/test-key-hist" "add spec key"
+git -C "$AI2/test-key-hist" rm -q spec/token.spec.js && commit "$AI2/test-key-hist" "rm spec key"
+git -C "$AI2/test-key-hist" update-ref refs/remotes/origin/main "$(git -C "$AI2/test-key-hist" rev-parse HEAD)"
+
+# R2-4c. Public repo with key only in test file -> YELLOW, not RED
+make_gh_repo "$AI2/pub-test-key" "$T/bare-ptk.git" "acme/pub-test-key"
+printf 'let k = "%s"\n' "$FK_PUB" > "$AI2/pub-test-key/AuthTests.swift"
+git -C "$AI2/pub-test-key" add . && commit "$AI2/pub-test-key" "add swift test key"
+git -C "$AI2/pub-test-key" update-ref refs/remotes/origin/main "$(git -C "$AI2/pub-test-key" rev-parse HEAD)"
+
+# R2-4d. Mixed test + non-test key -> RED, and test-file key still reported (never dropped)
+make_gh_repo "$AI2/mixed-test-real" "$T/bare-mtr.git" "acme/mixed-test-real"
+mkdir -p "$AI2/mixed-test-real/tests" "$AI2/mixed-test-real/src"
+printf 'FAKE = "%s"\n' "$FK_OAI" > "$AI2/mixed-test-real/tests/test_a.py"
+printf 'REAL = "%s"\n' "$FK_AWS" > "$AI2/mixed-test-real/src/real.py"
+git -C "$AI2/mixed-test-real" add . && commit "$AI2/mixed-test-real" "add mixed keys"
+git -C "$AI2/mixed-test-real" update-ref refs/remotes/origin/main "$(git -C "$AI2/mixed-test-real" rev-parse HEAD)"
+
+# R2-5. cacert.pem ignored in current files and history -> GREEN
+make_gh_repo "$AI2/cacert-ok" "$T/bare-ca.git" "acme/cacert-ok"
+mkdir -p "$AI2/cacert-ok/vendor"
+echo "bundle" > "$AI2/cacert-ok/cacert.pem"
+echo "bundle" > "$AI2/cacert-ok/vendor/cacert.pem"
+git -C "$AI2/cacert-ok" add . && commit "$AI2/cacert-ok" "add cacerts"
+git -C "$AI2/cacert-ok" rm -q cacert.pem && commit "$AI2/cacert-ok" "rm root cacert"
+git -C "$AI2/cacert-ok" update-ref refs/remotes/origin/main "$(git -C "$AI2/cacert-ok" rev-parse HEAD)"
+
+# R2-6a. Broken repo (.git points nowhere) -> YELLOW "couldn't check this project"
+mkdir -p "$AI2/broken-repo"
+echo "gitdir: /nonexistent/path/to/git" > "$AI2/broken-repo/.git"
+
+# R2-7. Row name: prefer no dot path part, then fewest parts, then alphabetical
+make_gh_repo "$AI2/.hidden-tmp/clone-z" "$T/bare-npick.git" "acme/name-pick"
+mkdir -p "$AI2/deep/nested" "$AI2/sub"
+git clone -q "$T/bare-npick.git" "$AI2/deep/nested/clone-a"
+git -C "$AI2/deep/nested/clone-a" remote set-url origin "https://github.com/acme/name-pick.git"
+git clone -q "$T/bare-npick.git" "$AI2/sub/clone-b"
+git -C "$AI2/sub/clone-b" remote set-url origin "https://github.com/acme/name-pick.git"
+git clone -q "$T/bare-npick.git" "$AI2/sub/clone-a"
+git -C "$AI2/sub/clone-a" remote set-url origin "https://github.com/acme/name-pick.git"
+
 OUT2="$T/out2.txt"
 HOME="$H2" /bin/bash "$SCRIPT" "$AI2" </dev/null >"$OUT2" 2>&1
 REPORT2=$(ls "$AI2"/_maintenance/reports/CLEANUP-*.md 2>/dev/null | head -1)
@@ -210,7 +286,7 @@ grep -q "stashed-proj:.*1.*stash" "$REPORT2" && pass "stash reports count" || fa
 
 # 3. Dedup, _backups, worktree, two clones
 grep -q "_backups" "$REPORT2" && fail "_backups copy skipped" || pass "_backups copy skipped"
-grep -q "_worktrees" "$REPORT2" && fail "_worktrees not listed as separate project" || pass "_worktrees not listed as separate project"
+grep -qE '^\| [^|]*_worktrees' "$REPORT2" && fail "_worktrees not listed as separate project" || pass "_worktrees not listed as separate project"
 WT_ROWS=$(grep -cE '^\| wt-main \|' "$REPORT2")
 [ "$WT_ROWS" = 1 ] && pass "worktree and main repo make one row" || fail "worktree and main repo make one row (got $WT_ROWS)"
 grep -qE '^\| wt-main \|.*\| 1 \| 1 \|.*\| YELLOW \|$' "$REPORT2" && pass "worktree commit counted once and worktree dirty included" || fail "worktree commit counted once and worktree dirty included"
@@ -233,15 +309,69 @@ SHARED_QUERIES=$(grep -c "repos/acme/shared-repo$" "$CURL_LOG" || true)
 # 5. Next names a project with exposed key (highest priority)
 grep -qE '^\*\*.*Next:.*(pub-leak|key-in-file|uncommitted-key|env-history|key-history)' "$REPORT2" && pass "Next picks exposed key and names project" || fail "Next picks exposed key and names project"
 
-# 6. Scan failure must report YELLOW "couldn't finish the key check", never GREEN
+# --- Round 2 assertions ---
+# R2-2. diff.noprefix=true + empty .env in history
+grep -qE '^\| noprefix-hist \|.*\| RED \|$' "$REPORT2" && pass "diff.noprefix history key and empty .env are RED" || fail "diff.noprefix history key and empty .env are RED"
+has "$REPORT2" "noprefix-hist: secret file(s) in git history: .env" "empty .env in history detected in single pass"
+has "$REPORT2" "noprefix-hist: possible key in git history: creds.txt" "diff.noprefix key in history detected"
+
+# R2-3. Worktree dedup
+WT_APP_LINES=$(grep -c "wt-dedup.*app\.py:1" "$REPORT2" || true)
+[ "$WT_APP_LINES" = 1 ] && pass "identical key across 4 worktrees merged into 1 line" || fail "identical key across 4 worktrees merged into 1 line (got $WT_APP_LINES)"
+grep -q "wt-dedup.*and 2 more.*app\.py:1" "$REPORT2" && pass "merged key line names 2 folders and 'and 2 more'" || fail "merged key line names 2 folders and 'and 2 more'"
+WT_ENV_LINES=$(grep -c "wt-dedup.*secret file(s) saved in git: \.env" "$REPORT2" || true)
+[ "$WT_ENV_LINES" = 1 ] && pass "identical tracked .env across 4 worktrees merged into 1 line" || fail "identical tracked .env across 4 worktrees merged into 1 line (got $WT_ENV_LINES)"
+grep -q "wt-dedup.*and 2 more.*secret file(s) saved in git: \.env" "$REPORT2" && pass "merged secret file line names 2 folders and 'and 2 more'" || fail "merged secret file line names 2 folders and 'and 2 more'"
+grep -q "wt-dedup.*wt-d2.*only_d2\.py:1" "$REPORT2" && pass "single-worktree key finding kept" || fail "single-worktree key finding kept"
+grep -q "wt-dedup.*wt-d2.*extra\.pem" "$REPORT2" && pass "single-worktree secret file finding kept" || fail "single-worktree secret file finding kept"
+
+# R2-4. Fake keys in test files -> YELLOW, never dropped, including history & public
+grep -qE '^\| test-key-only \|.*\| YELLOW \|$' "$REPORT2" && pass "key only in test file is YELLOW" || fail "key only in test file is YELLOW"
+has "$REPORT2" "test-key-only: possible key in a test file, probably a fake: check it is not real" "test-file key has expected YELLOW message"
+grep -qE '^\| test-key-hist \|.*\| YELLOW \|$' "$REPORT2" && pass "key only in test file in history is YELLOW" || fail "key only in test file in history is YELLOW"
+has "$REPORT2" "test-key-hist: possible key in a test file, probably a fake: check it is not real" "history test-file key has expected YELLOW message"
+grep -qE '^\| pub-test-key \|.*\| GitHub, PUBLIC \|.*\| YELLOW \|$' "$REPORT2" && pass "public repo with key only in test file is YELLOW" || fail "public repo with key only in test file is YELLOW"
+grep -qE '^\| mixed-test-real \|.*\| RED \|$' "$REPORT2" && pass "mixed test + real key stays RED" || fail "mixed test + real key stays RED"
+has "$REPORT2" "mixed-test-real: possible key in file: src/real.py:1" "mixed repo reports real key as RED"
+has "$REPORT2" "mixed-test-real: possible key in a test file, probably a fake: check it is not real" "mixed repo still reports test-file key (never dropped)"
+
+# R2-5. cacert.pem ignored
+grep -qE '^\| cacert-ok \|.*\| GREEN \|$' "$REPORT2" && pass "cacert.pem ignored in current files and history" || fail "cacert.pem ignored in current files and history"
+
+# R2-6a. Broken repo reported as YELLOW
+grep -qE '^\| broken-repo \|.*\| YELLOW \|$' "$REPORT2" && has "$REPORT2" "broken-repo: couldn't check this project" "broken repo reported as YELLOW couldn't check" || fail "broken repo reported as YELLOW couldn't check"
+
+# R2-7. Row name prefers non-dot, fewest path parts, alphabetical
+grep -qE '^\| sub/clone-a \|' "$REPORT2" && pass "row name prefers non-dot, fewest parts, alphabetical (sub/clone-a)" || fail "row name prefers non-dot, fewest parts, alphabetical (sub/clone-a)"
+grep -qF ".hidden-tmp" "$REPORT2" && fail "hidden temp clone not used as row name" || pass "hidden temp clone not used as row name"
+
+# R2-8. No error noise in output
+grep -q "No such file or directory" "$OUT2" && fail "no 'No such file or directory' noise" || pass "no 'No such file or directory' noise"
+
+# R2-9. No double space in history key formatting
+grep -qF ", GitHub token)" "$REPORT2" && pass "history key formatting has single space after comma" || fail "history key formatting has single space after comma"
+grep -qF ",  GitHub token)" "$REPORT2" && fail "history key formatting has no double space" || pass "history key formatting has no double space"
+
+# 6. Scan failure must report YELLOW "couldn't finish the key check", never GREEN; dead worker -> YELLOW "couldn't check this project"
 H3="$T/home3"; AI3="$H3/AI3"; BIN3="$T/bin3"
 mkdir -p "$H3/Downloads" "$H3/.Trash" "$AI3" "$BIN3"
 make_gh_repo "$AI3/scan-fail" "$T/bare-sf.git" "acme/scan-fail"
+make_gh_repo "$AI3/worker-die" "$T/bare-wd.git" "acme/worker-die"
 REAL_GIT=$(command -v git)
 cat > "$BIN3/git" <<GITEOF
 #!/bin/bash
+is_wd=0
+for a in "\$@"; do
+  case "\$a" in *worker-die*) is_wd=1 ;; esac
+done
 for a in "\$@"; do
   if [ "\$a" = "grep" ]; then exit 2; fi
+  if [ "\$is_wd" = 1 ] && [ "\$a" = "rev-parse" ]; then
+    # Kill the worker subshell only during the history check (--verify HEAD), not during discovery (--git-common-dir)
+    for b in "\$@"; do
+      if [ "\$b" = "--verify" ]; then kill -KILL \$PPID; exit 1; fi
+    done
+  fi
 done
 exec "$REAL_GIT" "\$@"
 GITEOF
@@ -250,6 +380,7 @@ OUT3="$T/out3.txt"
 PATH="$BIN3:$PATH" HOME="$H3" /bin/bash "$SCRIPT" "$AI3" </dev/null >"$OUT3" 2>&1
 REPORT3=$(ls "$AI3"/_maintenance/reports/CLEANUP-*.md 2>/dev/null | head -1)
 grep -qE '^\| scan-fail \|.*\| YELLOW \|$' "$REPORT3" && has "$REPORT3" "couldn't finish the key check" "failed key scan is YELLOW and never GREEN" || fail "failed key scan is YELLOW and never GREEN"
+grep -qE '^\| worker-die \|.*\| YELLOW \|$' "$REPORT3" && has "$REPORT3" "worker-die: couldn't check this project" "dead project worker reported as YELLOW couldn't check" || fail "dead project worker reported as YELLOW couldn't check"
 
 # The published page must carry the current script
 python3 -I - "$ROOT" <<'EOF' && pass "page is up to date (python3 page/build.py)" || fail "page is up to date (python3 page/build.py)"
