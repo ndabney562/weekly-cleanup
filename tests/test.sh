@@ -24,7 +24,7 @@ for a in "$@"; do
 done
 printf '%s\n' "$url" >> "${FAKE_CURL_LOG:-/dev/null}"
 case "$url" in
-  */repos/acme/pub-clean|*/repos/acme/pub-leak|*/repos/acme/pub-test-key) printf '200' ;;
+  */repos/acme/pub-clean|*/repos/acme/pub-leak|*/repos/acme/pub-test-key|*/repos/acme/pub-alias-leak) printf '200' ;;
   */repos/acme/rate-limited) printf '403' ;;
   *) printf '404' ;;
 esac
@@ -306,8 +306,8 @@ has "$REPORT2" "GitHub visibility could not be checked" "403 adds one note in re
 SHARED_QUERIES=$(grep -c "repos/acme/shared-repo$" "$CURL_LOG" || true)
 [ "$SHARED_QUERIES" = 1 ] && pass "GitHub asked once per unique repo" || fail "GitHub asked once per unique repo (got $SHARED_QUERIES)"
 
-# 5. Next names a project with exposed key (highest priority)
-grep -qE '^\*\*.*Next:.*(pub-leak|key-in-file|uncommitted-key|env-history|key-history)' "$REPORT2" && pass "Next picks exposed key and names project" || fail "Next picks exposed key and names project"
+# 5. Next names the public repo with exposed key (highest priority)
+grep -qE '^\*\*.*Next:.*pub-leak' "$REPORT2" && pass "Next picks public repo exposed key (pub-leak)" || fail "Next picks public repo exposed key (pub-leak)"
 
 # --- Round 2 assertions ---
 # R2-2. diff.noprefix=true + empty .env in history
@@ -381,6 +381,167 @@ PATH="$BIN3:$PATH" HOME="$H3" /bin/bash "$SCRIPT" "$AI3" </dev/null >"$OUT3" 2>&
 REPORT3=$(ls "$AI3"/_maintenance/reports/CLEANUP-*.md 2>/dev/null | head -1)
 grep -qE '^\| scan-fail \|.*\| YELLOW \|$' "$REPORT3" && has "$REPORT3" "couldn't finish the key check" "failed key scan is YELLOW and never GREEN" || fail "failed key scan is YELLOW and never GREEN"
 grep -qE '^\| worker-die \|.*\| YELLOW \|$' "$REPORT3" && has "$REPORT3" "worker-die: couldn't check this project" "dead project worker reported as YELLOW couldn't check" || fail "dead project worker reported as YELLOW couldn't check"
+
+# --- Scenario 4: Round 3 review findings (1-6) ---
+H4="$T/home4"; AI4="$H4/AI4"
+mkdir -p "$H4/Downloads" "$H4/.Trash" "$AI4"
+: > "$CURL_LOG"
+
+FK_R3_A="sk-""AaBbCc1111111111""DdEeFf22222222"
+FK_R3_B="sk-""GgHhIi3333333333""JjKkLl44444444"
+FK_R3_L1="sk-""MmNnOo5555555555""PpQqRr66666666"
+FK_R3_L2="sk-""SsTtUu7777777777""VvWwXx88888888"
+
+# F1a. History keys in 8 files -> capped at 5 + "and 3 more"
+make_gh_repo "$AI4/many-hist-keys" "$T/bare-mhk.git" "acme/many-hist-keys"
+for n in 1 2 3 4 5 6 7 8; do
+  printf 'K = "%s%s"\n' "$FK_OAI" "$n" > "$AI4/many-hist-keys/f$n.py"
+done
+git -C "$AI4/many-hist-keys" add . && commit "$AI4/many-hist-keys" "add 8 key files"
+git -C "$AI4/many-hist-keys" rm -q f1.py f2.py f3.py f4.py f5.py f6.py f7.py f8.py && commit "$AI4/many-hist-keys" "rm 8 key files"
+git -C "$AI4/many-hist-keys" update-ref refs/remotes/origin/main "$(git -C "$AI4/many-hist-keys" rev-parse HEAD)"
+
+# F1b. Tracked secret files (>3) + history secret files filtered BEFORE cap (>5 remaining)
+make_gh_repo "$AI4/hist-sec-filter" "$T/bare-hsf.git" "acme/hist-sec-filter"
+for n in 1 2 3 4 5; do
+  echo "cert$n" > "$AI4/hist-sec-filter/a$n.pem"
+done
+for n in 1 2 3 4 5 6; do
+  mkdir -p "$AI4/hist-sec-filter/z$n"
+  echo "S=$n" > "$AI4/hist-sec-filter/z$n/.env"
+done
+git -C "$AI4/hist-sec-filter" add . && commit "$AI4/hist-sec-filter" "add pems and envs"
+git -C "$AI4/hist-sec-filter" rm -q z1/.env z2/.env z3/.env z4/.env z5/.env z6/.env && commit "$AI4/hist-sec-filter" "rm envs"
+git -C "$AI4/hist-sec-filter" update-ref refs/remotes/origin/main "$(git -C "$AI4/hist-sec-filter" rev-parse HEAD)"
+
+# F1c. Current keys in 7 files -> capped at 5 + "and 2 more"
+make_gh_repo "$AI4/many-cur-keys" "$T/bare-mck.git" "acme/many-cur-keys"
+for n in 1 2 3 4 5 6 7; do
+  printf 'K = "%s%s"\n' "$FK_OAI" "$n" > "$AI4/many-cur-keys/k$n.py"
+done
+git -C "$AI4/many-cur-keys" add . && commit "$AI4/many-cur-keys" "add 7 current keys"
+git -C "$AI4/many-cur-keys" update-ref refs/remotes/origin/main "$(git -C "$AI4/many-cur-keys" rev-parse HEAD)"
+
+# F2. Two distinct keys of same kind across 2 commits in config.py + two distinct keys on one line in pair.py
+make_gh_repo "$AI4/multi-key-hist" "$T/bare-mkh.git" "acme/multi-key-hist"
+printf 'K = "%s"\n' "$FK_R3_A" > "$AI4/multi-key-hist/config.py"
+printf 'A = "%s" B = "%s"\n' "$FK_R3_L1" "$FK_R3_L2" > "$AI4/multi-key-hist/pair.py"
+git -C "$AI4/multi-key-hist" add . && commit "$AI4/multi-key-hist" "commit key A and pair"
+MKH_C1=$(git -C "$AI4/multi-key-hist" rev-parse --short HEAD)
+printf 'K = "%s"\n' "$FK_R3_B" > "$AI4/multi-key-hist/config.py"
+git -C "$AI4/multi-key-hist" add config.py && commit "$AI4/multi-key-hist" "replace with key B"
+MKH_C2=$(git -C "$AI4/multi-key-hist" rev-parse --short HEAD)
+git -C "$AI4/multi-key-hist" update-ref refs/remotes/origin/main "$(git -C "$AI4/multi-key-hist" rev-parse HEAD)"
+
+# F3. GitHub URL normalization, user info, merge across URL forms, public check on alias, look-alike host
+make_gh_repo "$AI4/gh-ssh-url" "$T/bare-gsu.git" "acme/gh-ssh-url"
+git -C "$AI4/gh-ssh-url" remote set-url origin "ssh://git@github.com/acme/gh-ssh-url.git"
+
+make_gh_repo "$AI4/gh-alias-url" "$T/bare-gau.git" "acme/gh-alias-url"
+git -C "$AI4/gh-alias-url" remote set-url origin "git@github.com-work:acme/gh-alias-url.git"
+
+make_gh_repo "$AI4/gh-slash-url" "$T/bare-gsl.git" "acme/gh-slash-url"
+git -C "$AI4/gh-slash-url" remote set-url origin "https://github.com/acme/gh-slash-url/"
+
+make_gh_repo "$AI4/gh-userinfo" "$T/bare-gui.git" "acme/gh-userinfo"
+git -C "$AI4/gh-userinfo" remote set-url origin "https://alice:topsecretpass@github.com/acme/gh-userinfo.git"
+
+make_gh_repo "$AI4/gh-merge-a" "$T/bare-gma.git" "acme/url-merge"
+git -C "$AI4/gh-merge-a" remote set-url origin "ssh://git@github.com/acme/url-merge.git"
+git clone -q "$T/bare-gma.git" "$AI4/gh-merge-b"
+git -C "$AI4/gh-merge-b" remote set-url origin "https://github.com/acme/url-merge/"
+
+make_gh_repo "$AI4/gh-pub-alias" "$T/bare-gpa.git" "acme/pub-alias-leak"
+git -C "$AI4/gh-pub-alias" remote set-url origin "git@github.com-work:acme/pub-alias-leak.git"
+printf 'G = "%s"\n' "$FK_PUB" > "$AI4/gh-pub-alias/k.py"
+git -C "$AI4/gh-pub-alias" add k.py && commit "$AI4/gh-pub-alias" "add key"
+git -C "$AI4/gh-pub-alias" update-ref refs/remotes/origin/main "$(git -C "$AI4/gh-pub-alias" rev-parse HEAD)"
+
+make_gh_repo "$AI4/lookalike-gh" "$T/bare-lgh.git" "acme/lookalike"
+git -C "$AI4/lookalike-gh" remote set-url origin "https://github.com.example.org/acme/lookalike.git"
+
+# F4. Stale _worktrees/old-wt (90 days old) sorts before myapp (committed today, no remote, old file mtimes)
+OLD_DATE=$(date -v-90d +%Y-%m-%dT12:00:00)
+TODAY_DATE=$(date +%Y-%m-%d)
+mkdir -p "$AI4/myapp"
+git -C "$AI4/myapp" init -q
+echo "old" > "$AI4/myapp/a.txt"
+git -C "$AI4/myapp" add a.txt
+GIT_AUTHOR_DATE="$OLD_DATE" GIT_COMMITTER_DATE="$OLD_DATE" commit "$AI4/myapp" "old commit"
+git -C "$AI4/myapp" worktree add -q -b old-br "$AI4/_worktrees/old-wt"
+echo "new" > "$AI4/myapp/b.txt"
+git -C "$AI4/myapp" add b.txt && commit "$AI4/myapp" "today commit"
+# Set mtimes to 90 days ago so edited_within is false; activity must come from myapp's HEAD commit
+touch -t 202001010000 "$AI4/myapp/a.txt" "$AI4/myapp/b.txt" "$AI4/_worktrees/old-wt/a.txt"
+
+# F4b. Primary path replacement: _worktrees/wt-pri sorts before pri-main, second clone pri-b -> unpushed names pri-main, not _worktrees/wt-pri
+make_gh_repo "$AI4/pri-main" "$T/bare-pri.git" "acme/pri-repo"
+git -C "$AI4/pri-main" worktree add -q -b pri-wt "$AI4/_worktrees/wt-pri"
+git clone -q "$T/bare-pri.git" "$AI4/pri-b"
+git -C "$AI4/pri-b" remote set-url origin "https://github.com/acme/pri-repo.git"
+echo "unp" > "$AI4/pri-main/unp.txt"
+git -C "$AI4/pri-main" add unp.txt && commit "$AI4/pri-main" "unpushed in pri-main"
+
+# F5. color.ui=always on git grep must still catch uncommitted key
+make_gh_repo "$AI4/color-always" "$T/bare-ca2.git" "acme/color-always"
+git -C "$AI4/color-always" config color.ui always
+printf 'T = ""\n' > "$AI4/color-always/secret.py"
+git -C "$AI4/color-always" add secret.py && commit "$AI4/color-always" "init secret"
+git -C "$AI4/color-always" update-ref refs/remotes/origin/main "$(git -C "$AI4/color-always" rev-parse HEAD)"
+printf 'T = "%s"\n' "$FK_UNCOMMITTED" > "$AI4/color-always/secret.py"
+
+# F6. Filename with space in git history
+make_gh_repo "$AI4/space-hist" "$T/bare-sh.git" "acme/space-hist"
+printf 'GH = "%s"\n' "$FK_GH" > "$AI4/space-hist/my config.py"
+git -C "$AI4/space-hist" add "my config.py" && commit "$AI4/space-hist" "add spaced file"
+SH_C=$(git -C "$AI4/space-hist" rev-parse --short HEAD)
+git -C "$AI4/space-hist" rm -q "my config.py" && commit "$AI4/space-hist" "rm spaced file"
+git -C "$AI4/space-hist" update-ref refs/remotes/origin/main "$(git -C "$AI4/space-hist" rev-parse HEAD)"
+
+OUT4="$T/out4.txt"
+HOME="$H4" /bin/bash "$SCRIPT" "$AI4" </dev/null >"$OUT4" 2>&1
+REPORT4=$(ls "$AI4"/_maintenance/reports/CLEANUP-*.md 2>/dev/null | head -1)
+[ -n "$REPORT4" ] && pass "scenario 4 report written" || { fail "scenario 4 report written"; cat "$OUT4"; exit 1; }
+
+# F1 assertions
+grep -q "many-hist-keys: possible key in git history:.*and 3 more" "$REPORT4" && pass "F1: history keys capped at 5 with 'and 3 more'" || fail "F1: history keys capped at 5 with 'and 3 more'"
+grep -q "hist-sec-filter: secret file(s) saved in git:.*and 2 more" "$REPORT4" && pass "F1: tracked secret files capped at 3 with 'and 2 more'" || fail "F1: tracked secret files capped at 3 with 'and 2 more'"
+grep -q "hist-sec-filter: secret file(s) in git history:.*z1/\.env.*and 1 more" "$REPORT4" && pass "F1: history secret files filtered before cap and show 'and 1 more'" || fail "F1: history secret files filtered before cap and show 'and 1 more'"
+grep -q "many-cur-keys: possible key in file:.*and 2 more" "$REPORT4" && pass "F1: current keys capped at 5 with 'and 2 more'" || fail "F1: current keys capped at 5 with 'and 2 more'"
+
+# F2 assertions
+grep -q "multi-key-hist: possible key in git history:.*config\.py ($MKH_C1, OpenAI/Anthropic key)" "$REPORT4" && pass "F2: older distinct key in same file (commit 1) listed" || fail "F2: older distinct key in same file (commit 1) listed"
+grep -q "multi-key-hist: possible key in git history:.*config\.py ($MKH_C2, OpenAI/Anthropic key)" "$REPORT4" && pass "F2: newer distinct key in same file (commit 2) listed" || fail "F2: newer distinct key in same file (commit 2) listed"
+PAIR_CNT=$(grep "multi-key-hist: possible key in git history:" "$REPORT4" | grep -o "pair\.py ($MKH_C1, OpenAI/Anthropic key)" | wc -l | tr -d ' ')
+[ "$PAIR_CNT" = 2 ] && pass "F2: two distinct keys on one line both counted" || fail "F2: two distinct keys on one line both counted (got $PAIR_CNT)"
+LEAKED4=0
+for fk in "$FK_R3_A" "$FK_R3_B" "$FK_R3_L1" "$FK_R3_L2" "$FK_OAI" "$FK_GH" "$FK_PUB" "$FK_UNCOMMITTED"; do
+  if grep -qF "$fk" "$REPORT4" "$OUT4" 2>/dev/null; then LEAKED4=1; fi
+done
+[ "$LEAKED4" = 0 ] && pass "F2: no key value appears in scenario 4 report or output" || fail "F2: no key value appears in scenario 4 report or output"
+
+# F3 assertions
+grep -qE '^\| gh-ssh-url \|.*\| GitHub, private or not found \|.*\| GREEN \|$' "$REPORT4" && pass "F3: ssh://git@github.com URL recognized as GitHub" || fail "F3: ssh://git@github.com URL recognized as GitHub"
+grep -qE '^\| gh-alias-url \|.*\| GitHub, private or not found \|.*\| GREEN \|$' "$REPORT4" && pass "F3: git@github.com-work alias recognized as GitHub" || fail "F3: git@github.com-work alias recognized as GitHub"
+grep -qE '^\| gh-slash-url \|.*\| GitHub, private or not found \|.*\| GREEN \|$' "$REPORT4" && pass "F3: trailing-slash GitHub URL recognized as GitHub" || fail "F3: trailing-slash GitHub URL recognized as GitHub"
+grep -qE '^\| gh-userinfo \|.*\| GitHub, private or not found \|.*\| GREEN \|$' "$REPORT4" && pass "F3: GitHub URL with user info recognized as GitHub" || fail "F3: GitHub URL with user info recognized as GitHub"
+grep -qF "topsecretpass" "$REPORT4" "$OUT4" 2>/dev/null && fail "F3: user info never printed" || pass "F3: user info never printed"
+MERGE_ROWS=$(grep -cE '^\| gh-merge-[ab] \|' "$REPORT4" || true)
+[ "$MERGE_ROWS" = 1 ] && pass "F3: clones with different GitHub URL forms merge into one row" || fail "F3: clones with different GitHub URL forms merge into one row (got $MERGE_ROWS)"
+grep -qE '^\| gh-pub-alias \|.*\| GitHub, PUBLIC \|.*\| RED \|$' "$REPORT4" && grep -qi "gh-pub-alias.*anyone can read it" "$REPORT4" && pass "F3: public repo via host alias gets public warning" || fail "F3: public repo via host alias gets public warning"
+grep -qE '^\| lookalike-gh \|.*\| not GitHub \|.*\| YELLOW \|$' "$REPORT4" && pass "F3: look-alike host github.com.example.org is not GitHub" || fail "F3: look-alike host github.com.example.org is not GitHub"
+grep -q "repos/acme/lookalike" "$CURL_LOG" && fail "F3: look-alike host not queried against GitHub API" || pass "F3: look-alike host not queried against GitHub API"
+
+# F4 assertions
+grep -qE "^\| myapp \| $TODAY_DATE \|.*\| RED \|$" "$REPORT4" && pass "F4: newest commit across FOLDERS used (not stale _worktrees) and active stays RED" || fail "F4: newest commit across FOLDERS used (not stale _worktrees) and active stays RED"
+grep -q "^- .*pri-b (in pri-main):" "$REPORT4" && ! grep -qF "wt-pri" "$REPORT4" && pass "F4: non-worktree folder replaces worktree as clone primary path" || fail "F4: non-worktree folder replaces worktree as clone primary path"
+
+# F5 assertions
+grep -qE '^\| color-always \|.*\| RED \|$' "$REPORT4" && has "$REPORT4" "color-always: possible key in file: secret.py:1" "F5: color.ui=always still catches uncommitted key" || fail "F5: color.ui=always still catches uncommitted key"
+
+# F6 assertions
+has "$REPORT4" "my config.py ($SH_C, GitHub token)" "F6: spaced filename in history formatted without stray tab"
+grep -qF "my config.py (, " "$REPORT4" && fail "F6: no shifted tab fields for spaced filename" || pass "F6: no shifted tab fields for spaced filename"
 
 # The published page must carry the current script
 python3 -I - "$ROOT" <<'EOF' && pass "page is up to date (python3 page/build.py)" || fail "page is up to date (python3 page/build.py)"

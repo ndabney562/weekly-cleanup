@@ -517,7 +517,8 @@ fi
 # - Separate clones with the same GitHub slug -&gt; one row
 G_KEY=()
 G_NAME=()
-G_URL=()
+G_HAS_REMOTE=()
+G_IS_GH=()
 G_SLUG=()
 G_CLONES=()    # newline-separated "common_dir|primary_folder"
 G_FOLDERS=()   # newline-separated physical working-tree paths
@@ -543,6 +544,36 @@ add_line_unique() { # current_multiline new_line -&gt; stdout
   fi
 }
 
+upsert_clone() { # current_multiline common_dir new_path in_wt -&gt; stdout
+  local cur="$1" cdir="$2" npath="$3" in_wt="$4"
+  local out="" line found=0 c_d c_p c_rel
+  if [ -n "$cur" ]; then
+    while IFS= read -r line; do
+      [ -n "$line" ] || continue
+      c_d="${line%%|*}"
+      c_p="${line#*|}"
+      if [ "$c_d" = "$cdir" ]; then
+        found=1
+        if [ "$in_wt" = 0 ]; then
+          c_rel=$(rel_to_ai "$c_p")
+          if is_worktree_dir "$c_rel"; then
+            line="${cdir}|${npath}"
+          fi
+        fi
+      fi
+      if [ -z "$out" ]; then out="$line"; else out="$out
+$line"; fi
+    done &lt;&lt;EOF
+$cur
+EOF
+  fi
+  if [ "$found" = 0 ]; then
+    if [ -z "$out" ]; then out="${cdir}|${npath}"; else out="$out
+${cdir}|${npath}"; fi
+  fi
+  printf '%s' "$out"
+}
+
 if [ "$HAS_GIT" = 1 ]; then
   for r_phys in ${REPOS_PHYS[@]+"${REPOS_PHYS[@]}"}; do
     cd_raw=$(git -C "$r_phys" rev-parse --git-common-dir 2&gt;/dev/null) || cd_raw=""
@@ -562,9 +593,53 @@ if [ "$HAS_GIT" = 1 ]; then
       continue
     fi
 
-    url=$(git -C "$r_phys" remote -v 2&gt;/dev/null | awk '$2 ~ /github\.com/ {print $2; exit}')
-    [ -n "$url" ] || url=$(git -C "$r_phys" remote get-url origin 2&gt;/dev/null || true)
-    slug=$(printf '%s' "$url" | sed -nE 's#^(https://([^@/]+@)?github\.com/|git@github\.com:)([^/]+/[^/]+)$#\3#p' | sed 's/\.git$//')
+    # Inspect remotes: normalise GitHub URL forms (https, ssh://, host aliases, trailing slash, user info)
+    # without ever keeping or printing user info; look-alike hosts like github.com.example.org are not GitHub.
+    remote_info=$(git -C "$r_phys" remote -v 2&gt;/dev/null | /usr/bin/perl -ne '
+      chomp;
+      my ($rname, $rest) = split(/\t/, $_, 2);
+      next unless defined $rest &amp;&amp; $rest ne "";
+      $rest =~ s/ \((?:fetch|push)\)$//;
+      my $u = $rest;
+      my ($is_gh, $slug) = (0, "");
+      if ($u =~ m{^(?:https?|git)://(?:[^/\@]+\@)?github\.com(?::\d+)?/(.*)$}i) {
+        $is_gh = 1;
+        my $p = $1;
+        $p =~ s{/+$}{};
+        $p =~ s{\.git$}{}i;
+        $p =~ s{/+$}{};
+        $slug = $1 if $p =~ m{^([^/\s]+/[^/\s]+)$};
+      } elsif ($u =~ m{^ssh://(?:[^/\@]+\@)?github\.com(?:[-_][A-Za-z0-9_-]+)?(?::\d+)?/(.*)$}i) {
+        $is_gh = 1;
+        my $p = $1;
+        $p =~ s{/+$}{};
+        $p =~ s{\.git$}{}i;
+        $p =~ s{/+$}{};
+        $slug = $1 if $p =~ m{^([^/\s]+/[^/\s]+)$};
+      } elsif ($u =~ m{^(?:[^/\@:\s]+\@)?github\.com(?:[-_][A-Za-z0-9_-]+)?:(.*)$}i) {
+        $is_gh = 1;
+        my $p = $1;
+        $p =~ s{^/+}{};
+        $p =~ s{/+$}{};
+        $p =~ s{\.git$}{}i;
+        $p =~ s{/+$}{};
+        $slug = $1 if $p =~ m{^([^/\s]+/[^/\s]+)$};
+      }
+      if ($is_gh &amp;&amp; $slug ne "") { $best = "1\t1\t$slug"; last; }
+      if ($is_gh &amp;&amp; !defined $gh_noslug) { $gh_noslug = "1\t1\t"; }
+      if ($rname eq "origin" &amp;&amp; !defined $any_origin) { $any_origin = "1\t0\t"; }
+      END {
+        if (defined $best) { print "$best\n"; }
+        elsif (defined $gh_noslug) { print "$gh_noslug\n"; }
+        elsif (defined $any_origin) { print "$any_origin\n"; }
+      }
+    ')
+    has_remote=0; is_gh=0; slug=""
+    if [ -n "$remote_info" ]; then
+      IFS=$'\t' read -r has_remote is_gh slug &lt;&lt;EOF
+$remote_info
+EOF
+    fi
     slug_lc=$(printf '%s' "$slug" | tr '[:upper:]' '[:lower:]')
 
     if [ -n "$slug_lc" ]; then
@@ -587,7 +662,8 @@ if [ "$HAS_GIT" = 1 ]; then
     if [ "$FOUND_IDX" -lt 0 ]; then
       G_KEY+=("$gkey")
       G_NAME+=("$disp_name")
-      G_URL+=("$url")
+      G_HAS_REMOTE+=("$has_remote")
+      G_IS_GH+=("$is_gh")
       G_SLUG+=("$slug")
       G_CLONES+=("${common_dir}|${r_phys}")
       G_FOLDERS+=("$r_phys")
@@ -604,10 +680,8 @@ if [ "$HAS_GIT" = 1 ]; then
           G_NAME[$gidx]="$disp_name"
         fi
       fi
-      # Record clone if this common_dir is new for this group
-      if ! printf '%s\n' "${G_CLONES[$gidx]}" | grep -qF -- "${common_dir}|"; then
-        G_CLONES[$gidx]=$(add_line_unique "${G_CLONES[$gidx]}" "${common_dir}|${r_phys}")
-      fi
+      # Record clone if new, or replace a worktree primary path with a non-worktree checkout
+      G_CLONES[$gidx]=$(upsert_clone "${G_CLONES[$gidx]}" "$common_dir" "$r_phys" "$in_wt")
       G_FOLDERS[$gidx]=$(add_line_unique "${G_FOLDERS[$gidx]}" "$r_phys")
     fi
 
@@ -636,7 +710,8 @@ process_project_group() {
   mkdir -p "$pdir"
 
   local name="${G_NAME[$idx]}"
-  local url="${G_URL[$idx]}"
+  local has_remote="${G_HAS_REMOTE[$idx]}"
+  local is_gh="${G_IS_GH[$idx]}"
   local slug="${G_SLUG[$idx]}"
   local clones_str="${G_CLONES[$idx]}"
   local folders_str="${G_FOLDERS[$idx]}"
@@ -680,23 +755,28 @@ EOF
 
   # 1. Check GitHub visibility once per unique repo
   local remote="none" is_public=0
-  if [ -n "$url" ]; then
-    if [ -n "$slug" ]; then
-      local code
-      code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "https://api.github.com/repos/$slug" 2&gt;/dev/null || echo "000")
-      case "$code" in
-        200) remote="GitHub, PUBLIC"; is_public=1 ;;
-        404) remote="GitHub, private or not found" ;;
-        *)   remote="GitHub, couldn't check"; gh_check_failed=1 ;;
-      esac
+  if [ "$has_remote" = 1 ]; then
+    if [ "$is_gh" = 1 ]; then
+      if [ -n "$slug" ]; then
+        local code
+        code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "https://api.github.com/repos/$slug" 2&gt;/dev/null || echo "000")
+        case "$code" in
+          200) remote="GitHub, PUBLIC"; is_public=1 ;;
+          404) remote="GitHub, private or not found" ;;
+          *)   remote="GitHub, couldn't check"; gh_check_failed=1 ;;
+        esac
+      else
+        remote="GitHub, couldn't check"
+        gh_check_failed=1
+      fi
     else
       remote="not GitHub"
     fi
   fi
 
-  # 2. Last commit &amp; activity across clones/folders
+  # 2. Last commit &amp; activity across all folders (including worktrees and main checkouts)
   local max_ct="" ct f
-  for f in "${CLONE_PATHS[@]}"; do
+  for f in "${FOLDERS[@]}"; do
     ct=$(git -C "$f" log -1 --format=%ct 2&gt;/dev/null || true)
     if [ -n "$ct" ]; then
       if [ -z "$max_ct" ] || [ "$ct" -gt "$max_ct" ]; then max_ct=$ct; fi
@@ -746,26 +826,34 @@ $sf"
 
     # Tracked file contents (including uncommitted edits): fixed-string prefilter + exact perl patterns
     /usr/bin/perl -e 'alarm shift; exec @ARGV' "$SCAN_TIMEOUT" \
-      git -C "$f" grep -znIF \
+      git -C "$f" grep --no-color -znIF \
         -e 'sk-' -e 'ghp_' -e 'gho_' -e 'ghs_' -e 'ghu_' -e 'github_pat_' \
         -e 'AKIA' -e 'ASIA' -e 'AIza' -e 'xox' -e 'sk_live_' -e 'rk_live_' -e 'PRIVATE' \
         2&gt;/dev/null \
       | FREL="$frel" /usr/bin/perl -ne '
+          BEGIN {
+            @pats = (
+              ["OpenAI/Anthropic key", qr/(?&lt;![A-Za-z0-9_])(sk-(?:(?:ant|proj|svcacct|admin)-[A-Za-z0-9_-]{20,}|[A-Za-z0-9]{20,}))/],
+              ["GitHub token",         qr/(?&lt;![A-Za-z0-9_])((?:ghp|gho|ghs|ghu)_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})/],
+              ["AWS key",              qr/(?&lt;![A-Za-z0-9_])((?:AKIA|ASIA)[0-9A-Z]{16})(?![A-Za-z0-9])/],
+              ["Google API key",       qr/(?&lt;![A-Za-z0-9_])(AIza[0-9A-Za-z_-]{35})(?![A-Za-z0-9_-])/],
+              ["Slack token",          qr/(?&lt;![A-Za-z0-9_])(xox[baprs]-[0-9A-Za-z-]{20,})/],
+              ["Stripe live key",      qr/(?&lt;![A-Za-z0-9_])((?:sk|rk)_live_[0-9A-Za-z]{20,})/],
+              ["private key",          qr/(-{5}BEGIN [A-Z0-9 ]*PRIVATE KEY-{5})/],
+            );
+          }
           my ($file, $rest) = split(/\0/, $_, 2);
           next unless defined $rest;
           next if $file =~ m{(?:^|/)cacert\.pem$};
           my ($lno, $text) = split(/\0/, $rest, 2);
           if (!defined $text) { ($lno, $text) = split(/:/, $rest, 2); }
           next unless defined $text &amp;&amp; defined $lno;
-          my $kind = "";
-          if ($text =~ /(?:^|[^A-Za-z0-9_])sk-(?:(?:ant|proj|svcacct|admin)-[A-Za-z0-9_-]{20,}|[A-Za-z0-9]{20,})/) { $kind = "OpenAI/Anthropic key"; }
-          elsif ($text =~ /(?:^|[^A-Za-z0-9_])(?:(?:ghp|gho|ghs|ghu)_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})/) { $kind = "GitHub token"; }
-          elsif ($text =~ /(?:^|[^A-Za-z0-9_])(?:AKIA|ASIA)[0-9A-Z]{16}(?:[^A-Za-z0-9]|$)/) { $kind = "AWS key"; }
-          elsif ($text =~ /(?:^|[^A-Za-z0-9_])AIza[0-9A-Za-z_-]{35}(?:[^A-Za-z0-9_-]|$)/) { $kind = "Google API key"; }
-          elsif ($text =~ /(?:^|[^A-Za-z0-9_])xox[baprs]-[0-9A-Za-z-]{20,}/) { $kind = "Slack token"; }
-          elsif ($text =~ /(?:^|[^A-Za-z0-9_])(?:sk|rk)_live_[0-9A-Za-z]{20,}/) { $kind = "Stripe live key"; }
-          elsif ($text =~ /-{5}BEGIN [A-Z0-9 ]*PRIVATE KEY-{5}/) { $kind = "private key"; }
-          print "$file\t$lno\t$kind\t$ENV{FREL}\n" if $kind;
+          for my $p (@pats) {
+            my ($kind, $re) = @$p;
+            if ($text =~ /$re/) {
+              print "$file\t$lno\t$kind\t$ENV{FREL}\n";
+            }
+          }
         ' &gt;&gt; "$cur_keys_all"
     local grc=${PIPESTATUS[0]}
     [ "$grc" -gt 1 ] &amp;&amp; key_scan_incomplete=1
@@ -811,8 +899,14 @@ $sf"
       }
       for my $flab (@gorder) {
         my @items = @{$grp{$flab}};
-        @items = @items[0..2] if @items &gt; 3;
-        print join(" ", @items), "\t$flab\n";
+        my $out;
+        if (@items &gt; 3) {
+          my $more = @items - 3;
+          $out = join(" ", @items[0..2]) . " and $more more";
+        } else {
+          $out = join(" ", @items);
+        }
+        print "$out\t$flab\n";
       }
     ' &lt; "$cur_sec_all")
   fi
@@ -880,7 +974,10 @@ $sf"
       for my $gk (@gorder) {
         my ($ist, $flab) = split(/\t/, $gk, 2);
         my @items = @{$grp{$gk}};
-        @items = @items[0..4] if @items &gt; 5;
+        if (@items &gt; 5) {
+          my $more = @items - 5;
+          @items = (@items[0..4], "and $more more");
+        }
         print "$ist\t", join(", ", @items), "\t$flab\n";
       }
     ' &lt; "$cur_keys_all")
@@ -899,6 +996,18 @@ $sf"
         --no-color --no-ext-diff --no-textconv --no-renames \
         --src-prefix=a/ --dst-prefix=b/ 2&gt;/dev/null \
       | /usr/bin/perl -ne '
+          BEGIN {
+            require Digest::SHA;
+            @pats = (
+              ["OpenAI/Anthropic key", qr/(?&lt;![A-Za-z0-9_])(sk-(?:(?:ant|proj|svcacct|admin)-[A-Za-z0-9_-]{20,}|[A-Za-z0-9]{20,}))/],
+              ["GitHub token",         qr/(?&lt;![A-Za-z0-9_])((?:ghp|gho|ghs|ghu)_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})/],
+              ["AWS key",              qr/(?&lt;![A-Za-z0-9_])((?:AKIA|ASIA)[0-9A-Z]{16})(?![A-Za-z0-9])/],
+              ["Google API key",       qr/(?&lt;![A-Za-z0-9_])(AIza[0-9A-Za-z_-]{35})(?![A-Za-z0-9_-])/],
+              ["Slack token",          qr/(?&lt;![A-Za-z0-9_])(xox[baprs]-[0-9A-Za-z-]{20,})/],
+              ["Stripe live key",      qr/(?&lt;![A-Za-z0-9_])((?:sk|rk)_live_[0-9A-Za-z]{20,})/],
+              ["private key",          qr/(-{5}BEGIN [A-Z0-9 ]*PRIVATE KEY-{5})/],
+            );
+          }
           if (/^===COMMIT:([0-9a-f]+)===$/) { $c = $1; $diff_file = ""; $in_hdr = 0; $file = ""; next; }
           if (/^diff --git a\/(.+) b\/\1$/) { $diff_file = $1; $in_hdr = 1; $file = ""; next; }
           if (/^diff --git "a\/(.+)" "b\/\1"$/) { $diff_file = $1; $in_hdr = 1; $file = ""; next; }
@@ -912,8 +1021,8 @@ $sf"
               }
               next;
             }
-            if (/^\+\+\+ b\/(.*)/) { $file = $1; $in_hdr = 0; next; }
-            if (/^\+\+\+ "b\/(.*)"$/) { $file = $1; $in_hdr = 0; next; }
+            if (/^\+\+\+ b\/(.*)/) { $file = $1; $file =~ s/\t$//; $in_hdr = 0; next; }
+            if (/^\+\+\+ "b\/(.*)"\t?$/) { $file = $1; $in_hdr = 0; next; }
             if (/^\+\+\+ \/dev\/null/ || /^Binary files / || /^@@ /) { $in_hdr = 0; next; }
             next;
           }
@@ -921,17 +1030,15 @@ $sf"
           next if $file =~ m{(?:^|/)cacert\.pem$};
           next unless /sk-|ghp_|gho_|ghs_|ghu_|github_pat_|AKIA|ASIA|AIza|xox|sk_live_|rk_live_|PRIVATE/;
           my $text = substr($_, 1);
-          my $kind = "";
-          if ($text =~ /(?:^|[^A-Za-z0-9_])sk-(?:(?:ant|proj|svcacct|admin)-[A-Za-z0-9_-]{20,}|[A-Za-z0-9]{20,})/) { $kind = "OpenAI/Anthropic key"; }
-          elsif ($text =~ /(?:^|[^A-Za-z0-9_])(?:(?:ghp|gho|ghs|ghu)_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})/) { $kind = "GitHub token"; }
-          elsif ($text =~ /(?:^|[^A-Za-z0-9_])(?:AKIA|ASIA)[0-9A-Z]{16}(?:[^A-Za-z0-9]|$)/) { $kind = "AWS key"; }
-          elsif ($text =~ /(?:^|[^A-Za-z0-9_])AIza[0-9A-Za-z_-]{35}(?:[^A-Za-z0-9_-]|$)/) { $kind = "Google API key"; }
-          elsif ($text =~ /(?:^|[^A-Za-z0-9_])xox[baprs]-[0-9A-Za-z-]{20,}/) { $kind = "Slack token"; }
-          elsif ($text =~ /(?:^|[^A-Za-z0-9_])(?:sk|rk)_live_[0-9A-Za-z]{20,}/) { $kind = "Stripe live key"; }
-          elsif ($text =~ /-{5}BEGIN [A-Z0-9 ]*PRIVATE KEY-{5}/) { $kind = "private key"; }
-          if ($kind) {
-            my $k = "$file|$kind";
-            print "KEY\t$file\t$c\t$kind\n" unless $seen_key{$k}++;
+          for my $p (@pats) {
+            my ($kind, $re) = @$p;
+            while ($text =~ /$re/g) {
+              my $h = Digest::SHA::sha256_hex($1);
+              my $k = "$file\0$kind\0$h";
+              next if $seen_key{$k}++;
+              my $occ = ++$per_commit{"$file\0$c\0$kind"};
+              print "KEY\t$file\t$c\t$kind\t$occ\n";
+            }
           }
         ' &gt;&gt; "$hist_raw"
     local hrc=${PIPESTATUS[0]}
@@ -939,16 +1046,24 @@ $sf"
   done
 
   if [ -s "$hist_raw" ]; then
-    # Filter history secret files to exclude ones already reported as currently tracked
-    local hist_sec_filtered=""
+    # Filter history secret files to exclude ones already reported as currently tracked, then cap at 5
+    local hist_sec_filtered="" hist_sec_count=0 hist_sec_extra=0
     while IFS=$'\t' read -r _tag sf sc; do
       [ -n "$sf" ] || continue
       if [ -n "$cur_secret_files_all" ] &amp;&amp; printf '%s\n' "$cur_secret_files_all" | grep -qxF -- "$sf"; then
         continue
       fi
-      hist_sec_filtered="${hist_sec_filtered}${sf} (${sc}), "
-    done &lt; &lt;(grep '^SEC	' "$hist_raw" | sort -u | head -5)
+      if [ "$hist_sec_count" -lt 5 ]; then
+        hist_sec_filtered="${hist_sec_filtered}${sf} (${sc}), "
+        hist_sec_count=$((hist_sec_count + 1))
+      else
+        hist_sec_extra=$((hist_sec_extra + 1))
+      fi
+    done &lt; &lt;(grep '^SEC	' "$hist_raw" | sort -u)
     hist_sec_filtered=${hist_sec_filtered%, }
+    if [ "$hist_sec_extra" -gt 0 ]; then
+      hist_sec_filtered="${hist_sec_filtered}, and ${hist_sec_extra} more"
+    fi
     if [ -n "$hist_sec_filtered" ]; then
       has_secret_or_key=1
       p_issue RED "secret file(s) in git history: $hist_sec_filtered${pub_note}" \
@@ -986,15 +1101,22 @@ $sf"
       my (%seen, @real, @test);
       while (&lt;STDIN&gt;) {
         chomp;
-        my ($tag, $file, $c, $kind) = split(/\t/, $_, 4);
+        my ($tag, $file, $c, $kind, $occ) = split(/\t/, $_, 5);
         next unless defined $kind &amp;&amp; $tag eq "KEY";
-        next if $seen{"$file|$kind"}++;
+        $occ = "" unless defined $occ;
+        next if $seen{"$file\0$c\0$kind\0$occ"}++;
         my $item = "$file ($c, $kind)";
         if (is_test_path($file)) { push @test, $item; }
         else { push @real, $item; }
       }
-      @real = @real[0..4] if @real &gt; 5;
-      @test = @test[0..4] if @test &gt; 5;
+      if (@real &gt; 5) {
+        my $more = @real - 5;
+        @real = (@real[0..4], "and $more more");
+      }
+      if (@test &gt; 5) {
+        my $more = @test - 5;
+        @test = (@test[0..4], "and $more more");
+      }
       print "0\t", join(", ", @real), "\n" if @real;
       print "1\t", join(", ", @test), "\n" if @test;
     ' &lt; "$hist_raw")
@@ -1008,7 +1130,7 @@ $sf"
 
   # 5. Remote backup, unpushed commits (deduped by commit SHA across clones), leftovers
   local unpushed="-" leftover=0
-  if [ -z "$url" ]; then
+  if [ "$has_remote" = 0 ]; then
     if [ "$active" = 1 ]; then
       p_issue RED "worked on this week but not backed up to GitHub" \
         "On github.com click New repository (Private, no README), then ask Claude in this project: \"Connect this to &lt;repo URL&gt; and push it\" (10 min)" \
