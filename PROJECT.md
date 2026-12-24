@@ -27,4 +27,4 @@ From HANDOFF.md (2026-11-01).
 - [x] Shareable page published
 - [x] Tests (`tests/test.sh`)
 - [ ] Tested for real: moving items to the real Trash through Finder
-- [ ] Page checked at phone width
+- [x] Page checked at phone width
