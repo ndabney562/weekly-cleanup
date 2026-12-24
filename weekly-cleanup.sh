@@ -830,7 +830,7 @@ $sf"
             my ($kind, $re) = @$p;
             while ($text =~ /$re/g) {
               my $h = Digest::SHA::sha256_hex($1);
-              my $k = "$file\0$kind\0$h";
+              my $k = ($kind eq "private key") ? "$file\0$c\0$kind\0$h" : "$file\0$kind\0$h";
               next if $seen_key{$k}++;
               my $occ = ++$per_commit{"$file\0$c\0$kind"};
               print "KEY\t$file\t$c\t$kind\t$occ\n";
@@ -950,10 +950,26 @@ $sf"
     local unpushed_folders=""
 
     for f in "${CLONE_PATHS[@]}"; do
+      local rrefs=() rref
+      while IFS= read -r rref; do
+        [ -n "$rref" ] && rrefs+=("$rref")
+      done < <(git -C "$f" for-each-ref --format='%(refname)' refs/remotes 2>/dev/null)
+
       local live=() gone=() br track
       while read -r br track; do
         [ -n "$br" ] || continue
-        if [ "$track" = "[gone]" ]; then gone+=("refs/heads/$br"); else live+=("refs/heads/$br"); fi
+        if [ "$track" = "[gone]" ]; then
+          local shared=0
+          for rref in ${rrefs[@]+"${rrefs[@]}"}; do
+            if git -C "$f" merge-base "refs/heads/$br" "$rref" >/dev/null 2>&1; then
+              shared=1
+              break
+            fi
+          done
+          if [ "$shared" = 1 ]; then gone+=("refs/heads/$br"); else live+=("refs/heads/$br"); fi
+        else
+          live+=("refs/heads/$br")
+        fi
       done < <(git -C "$f" for-each-ref --format='%(refname:short) %(upstream:track)' refs/heads 2>/dev/null)
 
       local c_unpushed=0

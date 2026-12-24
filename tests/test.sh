@@ -391,6 +391,8 @@ FK_R3_A="sk-""AaBbCc1111111111""DdEeFf22222222"
 FK_R3_B="sk-""GgHhIi3333333333""JjKkLl44444444"
 FK_R3_L1="sk-""MmNnOo5555555555""PpQqRr66666666"
 FK_R3_L2="sk-""SsTtUu7777777777""VvWwXx88888888"
+FK_PK_HDR="-----""BEGIN RSA ""PRIVATE KEY""-----"
+FK_PK_FTR="-----""END RSA ""PRIVATE KEY""-----"
 
 # F1a. History keys in 8 files -> capped at 5 + "and 3 more"
 make_gh_repo "$AI4/many-hist-keys" "$T/bare-mhk.git" "acme/many-hist-keys"
@@ -498,6 +500,23 @@ SH_C=$(git -C "$AI4/space-hist" rev-parse --short HEAD)
 git -C "$AI4/space-hist" rm -q "my config.py" && commit "$AI4/space-hist" "rm spaced file"
 git -C "$AI4/space-hist" update-ref refs/remotes/origin/main "$(git -C "$AI4/space-hist" rev-parse HEAD)"
 
+# F7. Clone an empty bare repo, commit without pushing -> "not on GitHub yet" (not leftover)
+git init -q --bare "$T/bare-empty.git"
+git clone -q "$T/bare-empty.git" "$AI4/empty-clone" 2>/dev/null
+git -C "$AI4/empty-clone" remote set-url origin "https://github.com/acme/empty-clone.git"
+echo "first" > "$AI4/empty-clone/a.txt"
+git -C "$AI4/empty-clone" add a.txt && commit "$AI4/empty-clone" "first commit"
+
+# F8. Two different private keys added to the same file in two commits -> both commits listed
+make_gh_repo "$AI4/multi-privkey" "$T/bare-mpk.git" "acme/multi-privkey"
+printf '%s\nfake-body-one\n%s\n' "$FK_PK_HDR" "$FK_PK_FTR" > "$AI4/multi-privkey/keys.txt"
+git -C "$AI4/multi-privkey" add keys.txt && commit "$AI4/multi-privkey" "add private key 1"
+MPK_C1=$(git -C "$AI4/multi-privkey" rev-parse --short HEAD)
+printf '%s\nfake-body-two\n%s\n' "$FK_PK_HDR" "$FK_PK_FTR" >> "$AI4/multi-privkey/keys.txt"
+git -C "$AI4/multi-privkey" add keys.txt && commit "$AI4/multi-privkey" "add private key 2"
+MPK_C2=$(git -C "$AI4/multi-privkey" rev-parse --short HEAD)
+git -C "$AI4/multi-privkey" update-ref refs/remotes/origin/main "$(git -C "$AI4/multi-privkey" rev-parse HEAD)"
+
 OUT4="$T/out4.txt"
 HOME="$H4" /bin/bash "$SCRIPT" "$AI4" </dev/null >"$OUT4" 2>&1
 REPORT4=$(ls "$AI4"/_maintenance/reports/CLEANUP-*.md 2>/dev/null | head -1)
@@ -542,6 +561,14 @@ grep -qE '^\| color-always \|.*\| RED \|$' "$REPORT4" && has "$REPORT4" "color-a
 # F6 assertions
 has "$REPORT4" "my config.py ($SH_C, GitHub token)" "F6: spaced filename in history formatted without stray tab"
 grep -qF "my config.py (, " "$REPORT4" && fail "F6: no shifted tab fields for spaced filename" || pass "F6: no shifted tab fields for spaced filename"
+
+# F7 assertions
+grep -qE '^\| empty-clone \|.*\| 1 \|.*\| YELLOW \|$' "$REPORT4" && has "$REPORT4" "empty-clone: 1 commit(s) not on GitHub yet" "F7: empty bare clone with unpushed commit reports 'not on GitHub yet'" || fail "F7: empty bare clone with unpushed commit reports 'not on GitHub yet'"
+grep -q "empty-clone:.*already deleted from GitHub" "$REPORT4" && fail "F7: empty bare clone not reported as already deleted/leftover" || pass "F7: empty bare clone not reported as already deleted/leftover"
+
+# F8 assertions
+grep -q "multi-privkey: possible key in git history:.*keys\.txt ($MPK_C1, private key)" "$REPORT4" && pass "F8: older private key commit (commit 1) listed" || fail "F8: older private key commit (commit 1) listed"
+grep -q "multi-privkey: possible key in git history:.*keys\.txt ($MPK_C2, private key)" "$REPORT4" && pass "F8: newer private key commit (commit 2) listed" || fail "F8: newer private key commit (commit 2) listed"
 
 # The published page must carry the current script
 python3 -I - "$ROOT" <<'EOF' && pass "page is up to date (python3 page/build.py)" || fail "page is up to date (python3 page/build.py)"
